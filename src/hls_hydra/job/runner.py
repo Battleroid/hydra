@@ -12,8 +12,11 @@ from hls_hydra.db.repositories.job_repo import JobRepo
 from hls_hydra.db.repositories.log_repo import LogRepo
 from hls_hydra.db.repositories.proxy_repo import ProxyRepo
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
+import shutil
+
 from hls_hydra.downloader import aria2 as aria2_dl
 from hls_hydra.downloader.assembler import assemble, AssemblyError
+from hls_hydra.downloader.output_template import resolve as resolve_output_template
 from hls_hydra.downloader.pool import DownloadPool
 from hls_hydra.downloader.progress import ProgressTracker
 from hls_hydra.downloader.utils import seg_ext
@@ -191,7 +194,24 @@ class JobRunner:
 
         # Step 6: Assemble
         try:
-            output_path = await assemble(str(self.job_id), self._settings.output_dir)
+            # assemble() writes to output_dir/job_id/output.{ext} (staging area)
+            staged_path = await assemble(str(self.job_id), self._settings.output_dir)
+
+            # Resolve the user-configured output template to get the final path.
+            tmpl = (job.config or {}).get("output_template") or self._settings.output_template
+            rel = resolve_output_template(
+                tmpl,
+                job_id=str(self.job_id),
+                source_url=job.url,
+                metadata=result.metadata,
+                ext=staged_path.suffix.lstrip("."),
+                created_at=getattr(job, "created_at", None),
+            )
+            output_path = self._settings.output_dir / rel
+            if output_path != staged_path:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(staged_path), output_path)
+
             async with self._session_factory() as session:
                 await JobRepo(session).set_output(self.job_id, str(output_path))
                 await JobRepo(session).update_status(self.job_id, JobStatus.DONE.value)

@@ -146,6 +146,9 @@ class Settings(BaseSettings):
     max_retries_per_segment: int = 5
     output_dir: Path = Path("./data/jobs")
     previews_dir: Path = Path("./data/previews")
+    # yt-dlp-style output path template, relative to output_dir.
+    # Tokens: %(id)s %(title)s %(uploader)s %(domain)s %(ext)s %(date)s %(timestamp)s %(format)s
+    output_template: str = "%(id)s/output.%(ext)s"
 
     # Proxy settings
     proxy_health_check_interval: int = 60
