@@ -39,7 +39,7 @@ async def _bootstrap_proxies(proxy_mgr, settings) -> None:
 
 def create_app() -> FastAPI:
     configure_logging()
-    settings = get_settings()
+    cfg = get_settings()
 
     app = FastAPI(
         title="HLS Hydra",
@@ -70,7 +70,7 @@ def create_app() -> FastAPI:
     # Startup
     @app.on_event("startup")
     async def startup():
-        engine = make_engine(settings.database_url)
+        engine = make_engine(cfg.database_url)
         # Create tables if not using alembic
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -93,13 +93,13 @@ def create_app() -> FastAPI:
         scheduler = HydraScheduler()
         scheduler.add_interval_job(
             proxy_mgr._run_health_checks,
-            seconds=settings.proxy_health_check_interval,
+            seconds=cfg.proxy_health_check_interval,
             job_id="proxy_health_check",
         )
-        if settings.proxy_free_list_sources and settings.proxy_free_list_watch_interval > 0:
+        if cfg.proxy_free_list_sources and cfg.proxy_free_list_watch_interval > 0:
             scheduler.add_interval_job(
                 proxy_mgr.run_watcher,
-                seconds=settings.proxy_free_list_watch_interval,
+                seconds=cfg.proxy_free_list_watch_interval,
                 job_id="proxy_list_watcher",
             )
         await scheduler.start()
@@ -107,14 +107,14 @@ def create_app() -> FastAPI:
         app.state.engine = engine
 
         # Bootstrap proxy pool from configured free list (non-blocking)
-        if settings.proxy_free_list_sources:
+        if cfg.proxy_free_list_sources:
             import asyncio as _asyncio
             _asyncio.create_task(
-                _bootstrap_proxies(proxy_mgr, settings),
+                _bootstrap_proxies(proxy_mgr, cfg),
                 name="proxy_bootstrap",
             )
 
-        logger.info("HLS Hydra started on %s:%d", settings.api_host, settings.api_port)
+        logger.info("HLS Hydra started on %s:%d", cfg.api_host, cfg.api_port)
 
     @app.on_event("shutdown")
     async def shutdown():
