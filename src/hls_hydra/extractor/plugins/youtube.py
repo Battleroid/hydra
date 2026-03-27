@@ -19,17 +19,24 @@ def _extract_sync(ydl_opts: dict, url: str) -> dict[str, Any]:
 def _pick_best_format(formats: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not formats:
         return None
-    # Prefer DASH or HLS, then fall back to direct https
-    stream_fmts = [
-        f for f in formats
-        if f.get("protocol", "").startswith(("m3u8", "dash", "http_dash"))
-    ]
-    candidates = stream_fmts or formats
+
+    def _has_video(f: dict) -> bool:
+        return f.get("vcodec") not in (None, "none", "")
+
+    def _has_audio(f: dict) -> bool:
+        return f.get("acodec") not in (None, "none", "")
 
     def _score(f: dict[str, Any]) -> float:
         return (f.get("tbr") or 0.0) + (f.get("height") or 0) * 0.1
 
-    return max(candidates, key=_score)
+    # First preference: progressive formats with BOTH video AND audio.
+    # These are self-contained (≤720p for YouTube) and don't need muxing.
+    progressive = [f for f in formats if _has_video(f) and _has_audio(f)]
+    if progressive:
+        return max(progressive, key=_score)
+
+    # Fallback: best available (video-only or audio-only DASH fragment)
+    return max(formats, key=_score)
 
 
 class YouTubePlugin(SitePlugin):

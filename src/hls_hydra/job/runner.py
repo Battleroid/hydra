@@ -129,7 +129,11 @@ class JobRunner:
 
         # Step 5: Download (outside the session context)
         try:
-            await self._download(pending, total, result.headers)
+            await self._download(
+                pending, total, result.headers,
+                stream_format=result.stream_format,
+                config=job.config or {},
+            )
         except asyncio.CancelledError:
             logger.info("Job %s cancelled", self.job_id)
             return
@@ -178,9 +182,18 @@ class JobRunner:
             from hls_hydra.extractor.models import SegmentInfo
             return [SegmentInfo(index=0, url=result.stream_url, duration=0.0)]
 
-    async def _download(self, pending_segments, total_segments: int, headers: dict) -> None:
+    async def _download(
+        self,
+        pending_segments,
+        total_segments: int,
+        headers: dict,
+        stream_format=None,
+        config: dict | None = None,
+    ) -> None:
         settings = self._settings
         auto_spawned_ids: list[uuid.UUID] = []
+        config = config or {}
+        verify_ssl = not config.get("nocheckcertificate", False)
 
         # --- Auto-spawn: ensure pool has proxies before starting ---
         if self._proxy_manager:
@@ -194,7 +207,11 @@ class JobRunner:
                 )
 
         try:
-            proxy_urls = await self._get_proxy_urls()
+            # Direct (non-segmented) downloads must not go through a proxy:
+            # the signed URL is IP-bound and will 403 from a different IP.
+            is_direct = stream_format == StreamFormat.UNKNOWN
+            proxy_urls = [] if is_direct else await self._get_proxy_urls()
+
             tracker = ProgressTracker(str(self.job_id), total_segments)
             tracker.on_update(self._make_progress_callback(tracker))
 
@@ -210,6 +227,7 @@ class JobRunner:
                     output_dir=settings.output_dir,
                     segment_repo=seg_repo,
                     tracker=tracker,
+                    verify_ssl=verify_ssl,
                 )
                 done, failed = await pool.run(pending_segments)
                 await session.commit()
@@ -253,7 +271,7 @@ class JobRunner:
 
                         retry_pending = failed_segs
                         if retry_pending:
-                            retry_urls = await self._get_proxy_urls()
+                            retry_urls = [] if is_direct else await self._get_proxy_urls()
                             tracker2 = ProgressTracker(str(self.job_id), total_segments)
                             tracker2.on_update(self._make_progress_callback(tracker2))
                             async with self._session_factory() as session:
@@ -268,6 +286,7 @@ class JobRunner:
                                     output_dir=settings.output_dir,
                                     segment_repo=seg_repo,
                                     tracker=tracker2,
+                                    verify_ssl=verify_ssl,
                                 )
                                 done2, failed2 = await pool2.run(retry_pending)
                                 await session.commit()

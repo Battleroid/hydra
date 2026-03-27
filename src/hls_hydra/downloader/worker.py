@@ -27,6 +27,7 @@ async def download_segment(
     segment_repo: SegmentRepo,
     tracker: ProgressTracker,
     notify_tracker: bool = True,
+    verify_ssl: bool = True,
 ) -> bool:
     """
     Download a single segment to dest_path.
@@ -61,6 +62,7 @@ async def download_segment(
             follow_redirects=True,
             timeout=timeout,
             proxies=proxy_config,
+            verify=verify_ssl,
         ) as client:
             async with client.stream("GET", url, headers=headers) as resp:
                 resp.raise_for_status()

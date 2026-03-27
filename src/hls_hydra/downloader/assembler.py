@@ -2,8 +2,7 @@
 from __future__ import annotations
 import asyncio
 import logging
-import os
-import subprocess
+import shutil
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,16 +26,28 @@ async def assemble(
     if not segs_dir.exists():
         raise AssemblyError(f"Segments directory not found: {segs_dir}")
 
-    # Collect segments in order
-    seg_files = sorted(segs_dir.glob("*.ts"), key=lambda p: int(p.stem))
+    # Collect segments in index order; accept .ts and common container formats
+    _extensions = ("*.ts", "*.mp4", "*.m4v", "*.webm", "*.m4a")
+    all_files: list[Path] = []
+    for pattern in _extensions:
+        all_files.extend(segs_dir.glob(pattern))
+    seg_files = sorted(all_files, key=lambda p: int(p.stem))
+
     if not seg_files:
         raise AssemblyError(f"No segment files found in {segs_dir}")
 
-    # Write concat file
+    # Fast path: single non-TS file (e.g. direct MP4 download) — just move it.
+    if len(seg_files) == 1 and seg_files[0].suffix != ".ts":
+        src = seg_files[0]
+        output_path = output_dir / job_id / f"output{src.suffix}"
+        shutil.move(str(src), output_path)
+        logger.info("Direct copy: %s (%d bytes)", output_path, output_path.stat().st_size)
+        return output_path
+
+    # FFmpeg concat for TS (HLS) segments
     concat_file = output_dir / job_id / "concat.txt"
     with open(concat_file, "w") as f:
         for seg in seg_files:
-            # Use absolute paths; escape single quotes in filenames
             escaped = str(seg.resolve()).replace("'", "'\\''")
             f.write(f"file '{escaped}'\n")
 

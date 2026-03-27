@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from hls_hydra.db.models import Segment
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
@@ -11,6 +12,24 @@ from hls_hydra.downloader.progress import ProgressTracker
 from hls_hydra.downloader.worker import download_segment
 
 logger = logging.getLogger(__name__)
+
+
+def _seg_ext(url: str) -> str:
+    """Guess file extension from URL mime query param or path suffix."""
+    try:
+        qs = parse_qs(urlparse(url).query)
+        mime = (qs.get("mime") or [""])[0].lower()
+        if "mp4" in mime:
+            return "mp4"
+        if "webm" in mime:
+            return "webm"
+        path = urlparse(url).path
+        for ext in (".mp4", ".webm", ".m4v", ".m4a", ".ts"):
+            if path.endswith(ext):
+                return ext.lstrip(".")
+    except Exception:
+        pass
+    return "ts"
 
 
 class DownloadPool:
@@ -37,6 +56,7 @@ class DownloadPool:
         output_dir: Path,
         segment_repo: SegmentRepo,
         tracker: ProgressTracker,
+        verify_ssl: bool = True,
     ):
         self.job_id = job_id
         self.headers = headers
@@ -46,6 +66,7 @@ class DownloadPool:
         self.output_dir = output_dir
         self.segment_repo = segment_repo
         self.tracker = tracker
+        self.verify_ssl = verify_ssl
 
         # Cap concurrency to proxy count so each slot has a unique proxy.
         # When no proxies are configured, use full concurrency (direct download).
@@ -74,7 +95,8 @@ class DownloadPool:
             asyncio.create_task(
                 self._bounded_download(
                     seg,
-                    self.output_dir / str(self.job_id) / "segs" / f"{seg.index:06d}.ts",
+                    self.output_dir / str(self.job_id) / "segs"
+                    / f"{seg.index:06d}.{_seg_ext(seg.url)}",
                 )
             )
             for seg in segments
@@ -104,10 +126,11 @@ class DownloadPool:
                     headers=self.headers,
                     proxy_url=proxy,
                     timeout=self.timeout,
-                    max_retries=0,          # one HTTP attempt per call; pool handles rotation
+                    max_retries=0,           # one HTTP attempt per call; pool handles rotation
                     segment_repo=self.segment_repo,
                     tracker=self.tracker,
                     notify_tracker=is_final, # only count in tracker on last attempt
+                    verify_ssl=self.verify_ssl,
                 )
 
                 if ok:
