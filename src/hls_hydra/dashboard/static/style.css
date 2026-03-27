@@ -456,6 +456,26 @@ tbody tr:hover { background: var(--row-hover); }
 .method.del   { background: rgba(248,113,113,.15); color: #fca5a5; }
 .method.ws    { background: rgba(167,139,250,.15); color: #c4b5fd; }
 
+/* ── Textarea ────────────────────────────────────────────────────────────── */
+
+textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  padding: 0.6rem 0.75rem;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+textarea:focus { border-color: var(--accent); }
+textarea::placeholder { color: var(--text-muted); }
+
 /* ── Log panel ───────────────────────────────────────────────────────────── */
 
 .log-header {

@@ -143,6 +143,22 @@
 
       </div><!-- /proxy-controls -->
 
+      <!-- Bulk add -->
+      <div class="card">
+        <h2>Bulk Add</h2>
+        <p class="hint" style="margin-bottom:.75rem">
+          Paste a list of proxies — one per line. Accepted formats:
+          <code>ip:port</code>, <code>http://ip:port</code>, <code>socks5://ip:port</code>.
+          Comments (<code>#</code>) and blank lines are ignored.
+        </p>
+        <textarea id="bulk-textarea" rows="6"
+          placeholder="1.2.3.4:8080&#10;socks5://5.6.7.8:1080&#10;http://9.10.11.12:3128"></textarea>
+        <div style="display:flex;align-items:center;gap:1rem;margin-top:.75rem">
+          <button class="btn-primary" onclick="handleBulkAdd()">Add All</button>
+          <span id="bulk-msg" class="field-msg"></span>
+        </div>
+      </div>
+
       <!-- Free proxy list -->
       <div class="card">
         <div class="card-header">
@@ -322,6 +338,8 @@
               <tr><td><span class="method get">GET</span></td><td><code>/api/v1/proxies</code></td><td>List active proxies</td></tr>
               <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies</code></td><td>Add a manual proxy</td></tr>
               <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/proxies/{id}</code></td><td>Deactivate a proxy</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/bulk</code></td><td>Bulk add from plain-text list (one ip:port per line, Content-Type: text/plain)</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/bulk-json</code></td><td>Bulk add from JSON array <code>[{"ip":…,"port":…}]</code></td></tr>
               <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/spawn</code></td><td>Spawn cloud proxies</td></tr>
               <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/load-free</code></td><td>Reload free proxy list</td></tr>
               <tr><td><span class="method get">GET</span></td><td><code>/api/v1/settings</code></td><td>Get current proxy settings</td></tr>

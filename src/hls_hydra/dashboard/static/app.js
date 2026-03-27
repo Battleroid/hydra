@@ -298,6 +298,38 @@ async function deactivateProxy(id) {
   }
 }
 
+async function handleBulkAdd() {
+  const msg = document.getElementById("bulk-msg");
+  const text = document.getElementById("bulk-textarea").value.trim();
+  msg.className = "field-msg";
+  msg.textContent = "";
+
+  if (!text) {
+    msg.className = "field-msg error";
+    msg.textContent = "Paste at least one ip:port entry.";
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API}/proxies/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: text,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    msg.textContent = `Added ${data.added}, skipped ${data.skipped}.`;
+    appendLog(`Bulk add: +${data.added} proxies (${data.skipped} skipped)`, "success");
+    if (data.added > 0) {
+      document.getElementById("bulk-textarea").value = "";
+      await loadProxies();
+    }
+  } catch (err) {
+    msg.className = "field-msg error";
+    msg.textContent = err.message;
+  }
+}
+
 async function loadFreeProxies() {
   const btn = document.getElementById("load-free-btn");
   const msg = document.getElementById("free-proxy-msg");

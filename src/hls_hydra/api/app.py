@@ -20,6 +20,24 @@ from hls_hydra.proxy.manager import ProxyManager
 logger = logging.getLogger(__name__)
 
 
+async def _bootstrap_proxies(proxy_mgr, settings) -> None:
+    """Load free proxies at startup. Runs as a background task so startup isn't blocked."""
+    from hls_hydra.proxy.free_list import load_free_proxies
+    for source in filter(None, [
+        settings.proxy_free_list_url,
+        str(settings.proxy_free_list_file) if settings.proxy_free_list_file else None,
+    ]):
+        try:
+            n = await load_free_proxies(
+                source=source,
+                proxy_manager=proxy_mgr,
+                check_before_add=settings.proxy_free_list_check_before_add,
+            )
+            logger.info("Bootstrap: loaded %d proxy/proxies from %s", n, source)
+        except Exception as exc:
+            logger.warning("Bootstrap: failed to load proxies from %s: %s", source, exc)
+
+
 def create_app() -> FastAPI:
     configure_logging()
     settings = get_settings()
@@ -82,6 +100,15 @@ def create_app() -> FastAPI:
         await scheduler.start()
         app.state.scheduler = scheduler
         app.state.engine = engine
+
+        # Bootstrap proxy pool from configured free list (non-blocking)
+        if settings.proxy_free_list_url or settings.proxy_free_list_file:
+            import asyncio as _asyncio
+            _asyncio.create_task(
+                _bootstrap_proxies(proxy_mgr, settings),
+                name="proxy_bootstrap",
+            )
+
         logger.info("HLS Hydra started on %s:%d", settings.api_host, settings.api_port)
 
     @app.on_event("shutdown")
