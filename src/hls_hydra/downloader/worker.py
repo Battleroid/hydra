@@ -26,10 +26,15 @@ async def download_segment(
     max_retries: int,
     segment_repo: SegmentRepo,
     tracker: ProgressTracker,
+    notify_tracker: bool = True,
 ) -> bool:
     """
     Download a single segment to dest_path.
     Updates segment state in DB.
+
+    notify_tracker: if False, skip ProgressTracker callbacks (used for
+    intermediate retry attempts in DownloadPool so counts stay accurate).
+
     Returns True on success, False on failure.
     """
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,16 +77,18 @@ async def download_segment(
             bytes_downloaded=nbytes,
             proxy_used=proxy_url,
         )
-        await tracker.record_done(segment_index, nbytes)
+        if notify_tracker:
+            await tracker.record_done(segment_index, nbytes)
         logger.debug("Segment %d done (%d bytes)", segment_index, nbytes)
         return True
     except Exception as exc:
-        logger.warning("Segment %d failed after retries: %s", segment_index, exc)
+        logger.warning("Segment %d failed: %s", segment_index, exc)
         await segment_repo.update_state(
             segment_id, SegmentState.FAILED.value,
             proxy_used=proxy_url,
         )
-        await tracker.record_failed(segment_index, str(exc))
+        if notify_tracker:
+            await tracker.record_failed(segment_index, str(exc))
         # Clean up partial file
         if dest_path.exists():
             dest_path.unlink(missing_ok=True)

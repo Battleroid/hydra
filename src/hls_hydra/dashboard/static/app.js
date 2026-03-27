@@ -68,6 +68,10 @@ function setWsStatus(connected) {
   document.getElementById("ws-label").textContent = connected ? "Connected" : "Disconnected";
 }
 
+// ── Job detail state ─────────────────────────────────────────────────────
+
+let openDetailId = null;
+
 // ── Jobs ─────────────────────────────────────────────────────────────────
 
 async function handleSubmit(event) {
@@ -134,11 +138,28 @@ async function cancelJob(id) {
 function renderJobsTable(jobs) {
   const tbody = document.getElementById("jobs-tbody");
   if (!jobs || !jobs.length) {
+    closeDetail();
     tbody.innerHTML = `<tr id="empty-row"><td colspan="5" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
     return;
   }
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  // Preserve open detail across re-renders
+  const savedDetailId   = openDetailId;
+  const savedDetailEl   = savedDetailId ? document.getElementById(`detail-${savedDetailId}`) : null;
+  const savedDetailHtml = savedDetailEl ? savedDetailEl.outerHTML : null;
+
   tbody.innerHTML = jobs.map(buildJobRow).join("");
+
+  if (savedDetailId && savedDetailHtml) {
+    const jobRow = document.getElementById(`row-${savedDetailId}`);
+    if (jobRow) {
+      jobRow.classList.add("row-expanded");
+      jobRow.insertAdjacentHTML("afterend", savedDetailHtml);
+    } else {
+      openDetailId = null; // job disappeared from list
+    }
+  }
 }
 
 function buildJobRow(job) {
@@ -146,24 +167,40 @@ function buildJobRow(job) {
   const isRunning = job.status === "running" || job.status === "pending";
   const isDone    = ["done","failed","cancelled"].includes(job.status);
 
-  const segInfo = job.segments_done != null
-    ? ` <span style="font-size:.78rem;color:var(--text-muted)">(${job.segments_done}/${job.total_segments ?? "?"})</span>`
-    : "";
   const pauseBtn = (isRunning || isPaused)
-    ? `<button class="btn-sm" onclick="pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
+    ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
     : "";
   const cancelBtn = !isDone
-    ? `<button class="btn-sm danger" onclick="cancelJob('${job.id}')">Cancel</button>`
+    ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${job.id}')">Cancel</button>`
+    : "";
+
+  const progressHtml = job.segments_done != null
+    ? buildMiniProgress(job.segments_done, job.total_segments)
+    : "";
+  const errorHtml = (job.status === "failed" && job.error_msg)
+    ? `<span class="error-inline" title="${escHtml(job.error_msg)}">${escHtml(truncate(job.error_msg, 80))}</span>`
     : "";
 
   return `
-  <tr id="row-${job.id}">
+  <tr id="row-${job.id}" class="row-clickable" onclick="toggleDetail('${job.id}')">
     <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
     <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
-    <td class="col-status">${statusBadge(job.status)}${segInfo}</td>
+    <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}</td>
     <td class="col-created">${formatDate(job.created_at)}</td>
     <td class="col-actions">${pauseBtn}${cancelBtn}</td>
   </tr>`.trim();
+}
+
+function buildMiniProgress(done, total) {
+  if (total == null || total === "?") {
+    return `<div class="progress-mini-wrap"><span class="progress-mini-label">${done}/? segs</span></div>`;
+  }
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  return `
+  <div class="progress-mini-wrap">
+    <div class="progress-mini-track"><div class="progress-mini-fill" style="width:${pct}%"></div></div>
+    <span class="progress-mini-label">${done}/${total}</span>
+  </div>`.trim();
 }
 
 function updateJobRow(jobId, patch) {
@@ -173,8 +210,11 @@ function updateJobRow(jobId, patch) {
   if (patch.status !== undefined) {
     const sc = row.querySelector(".col-status");
     if (sc) {
-      const seg = sc.querySelector("span");
-      sc.innerHTML = statusBadge(patch.status) + (seg ? seg.outerHTML : "");
+      const progressEl = sc.querySelector(".progress-mini-wrap");
+      const errorEl    = sc.querySelector(".error-inline");
+      sc.innerHTML = statusBadge(patch.status)
+        + (progressEl ? progressEl.outerHTML : "")
+        + (errorEl    ? errorEl.outerHTML    : "");
     }
     const ac = row.querySelector(".col-actions");
     if (ac) {
@@ -182,24 +222,144 @@ function updateJobRow(jobId, patch) {
       const isRunning = patch.status === "running" || patch.status === "pending";
       const isDone    = ["done","failed","cancelled"].includes(patch.status);
       ac.innerHTML =
-        (isRunning || isPaused ? `<button class="btn-sm" onclick="pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
-        (!isDone ? `<button class="btn-sm danger" onclick="cancelJob('${jobId}')">Cancel</button>` : "");
+        (isRunning || isPaused ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
+        (!isDone ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button>` : "");
     }
   }
 
   if (patch.segments_done != null) {
     const sc = row.querySelector(".col-status");
     if (sc) {
-      const total = patch.total_segments ?? "?";
-      const html = ` <span style="font-size:.78rem;color:var(--text-muted)" data-total="${total}">(${patch.segments_done}/${total})</span>`;
-      const seg = sc.querySelector("span");
-      if (seg) seg.outerHTML = html; else sc.insertAdjacentHTML("beforeend", html);
+      const html = buildMiniProgress(patch.segments_done, patch.total_segments);
+      const existing = sc.querySelector(".progress-mini-wrap");
+      if (existing) existing.outerHTML = html; else sc.insertAdjacentHTML("beforeend", html);
     }
   }
 }
 
 function statusBadge(status) {
   return `<span class="badge badge-${status}">${status}</span>`;
+}
+
+// ── Job detail drawer ─────────────────────────────────────────────────────
+
+async function toggleDetail(jobId) {
+  if (openDetailId === jobId) { closeDetail(); return; }
+  closeDetail();
+  openDetailId = jobId;
+
+  const row = document.getElementById(`row-${jobId}`);
+  if (!row) return;
+  row.classList.add("row-expanded");
+
+  const detailTr = document.createElement("tr");
+  detailTr.id = `detail-${jobId}`;
+  detailTr.className = "job-detail-row";
+  detailTr.innerHTML = `<td colspan="5"><div class="detail-panel"><span style="color:var(--text-muted)">Loading…</span></div></td>`;
+  row.insertAdjacentElement("afterend", detailTr);
+
+  await _fetchAndRenderDetail(jobId);
+}
+
+function closeDetail() {
+  if (!openDetailId) return;
+  const row = document.getElementById(`row-${openDetailId}`);
+  if (row) row.classList.remove("row-expanded");
+  const detailTr = document.getElementById(`detail-${openDetailId}`);
+  if (detailTr) detailTr.remove();
+  openDetailId = null;
+}
+
+async function loadJobDetail(jobId) {
+  const detailTr = document.getElementById(`detail-${jobId}`);
+  if (!detailTr) return;
+  const panel = detailTr.querySelector(".detail-panel");
+  if (panel) panel.innerHTML = `<span style="color:var(--text-muted)">Refreshing…</span>`;
+  await _fetchAndRenderDetail(jobId);
+}
+
+async function _fetchAndRenderDetail(jobId) {
+  const detailTr = document.getElementById(`detail-${jobId}`);
+  if (!detailTr) return;
+  const panel = detailTr.querySelector(".detail-panel");
+  try {
+    const [job, segments, logs] = await Promise.all([
+      apiFetch(`/jobs/${jobId}`),
+      apiFetch(`/jobs/${jobId}/segments`),
+      apiFetch(`/jobs/${jobId}/logs?limit=50`),
+    ]);
+    panel.innerHTML = _renderDetailContent(job, segments, logs, jobId);
+  } catch (err) {
+    panel.innerHTML = `<span class="error-inline">Failed to load detail: ${escHtml(err.message)}</span>`;
+  }
+}
+
+function _renderDetailContent(job, segments, logs, jobId) {
+  // Metadata
+  const metaRows = [
+    ["URL",        `<a href="${escHtml(job.url)}" target="_blank" rel="noopener">${escHtml(truncate(job.url, 90))}</a>`],
+    ["Stream URL", job.stream_url    ? `<code>${escHtml(job.stream_url)}</code>`    : "–"],
+    ["Format",     job.stream_format ? escHtml(job.stream_format)                   : "–"],
+    ["Output",     job.output_path   ? `<code>${escHtml(job.output_path)}</code>`   : "–"],
+    ["Created",    formatDate(job.created_at)],
+    ["Started",    formatDate(job.started_at)],
+    ["Ended",      formatDate(job.ended_at)],
+  ];
+  if (job.error_msg) {
+    metaRows.push(["Error", `<span class="error-inline">${escHtml(job.error_msg)}</span>`]);
+  }
+  const metaHtml = metaRows.map(([k, v]) =>
+    `<div class="detail-meta-row"><span class="detail-meta-key">${escHtml(k)}</span><span class="detail-meta-val">${v}</span></div>`
+  ).join("");
+
+  // Segment counts + grid
+  const counts = {};
+  for (const s of segments) counts[s.state] = (counts[s.state] || 0) + 1;
+  const countStr = Object.entries(counts).map(([st, n]) => `${n} ${st}`).join(" · ") || "none";
+  const segGridHtml = segments.length > 0
+    ? `<div class="seg-grid">${segments.map(s =>
+        `<span class="seg-dot seg-${s.state}" title="#${s.index} — ${s.state}${s.proxy_used ? " via " + s.proxy_used : ""}${s.bytes_downloaded ? " (" + fmtBytes(s.bytes_downloaded) + ")" : ""}"></span>`
+      ).join("")}</div>`
+    : `<span class="detail-empty">No segments yet.</span>`;
+
+  // Logs
+  const logsHtml = logs.length > 0
+    ? logs.map(l => {
+        const lvl = (l.level || "").toLowerCase();
+        const ts  = l.ts ? new Date(l.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+        return `<div class="detail-log-line detail-log-${lvl}"><span class="detail-log-ts">${ts}</span><span class="detail-log-level">${escHtml(l.level)}</span><span>${escHtml(l.msg)}</span></div>`;
+      }).join("")
+    : `<span class="detail-empty">No logs.</span>`;
+
+  return `
+    <div class="detail-header">
+      <span>Job <code>${shortId(jobId)}</code></span>
+      <div class="detail-header-actions">
+        <button class="btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
+        <button class="btn-sm" onclick="closeDetail()">✕ Close</button>
+      </div>
+    </div>
+    <div class="detail-body">
+      <div class="detail-left">
+        <div class="detail-section-title">Metadata</div>
+        <div class="detail-meta">${metaHtml}</div>
+      </div>
+      <div class="detail-right">
+        <div class="detail-section-title">Segments <span class="hint">${countStr}</span></div>
+        ${segGridHtml}
+      </div>
+    </div>
+    <div class="detail-logs-section">
+      <div class="detail-section-title">Recent Logs <span class="hint">(${logs.length})</span></div>
+      <div class="detail-logs">${logsHtml}</div>
+    </div>
+  `.trim();
+}
+
+function fmtBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
 }
 
 // ── Proxies ──────────────────────────────────────────────────────────────

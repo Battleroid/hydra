@@ -1,4 +1,4 @@
-"""Worker pool for parallel segment downloads."""
+"""Worker pool for parallel segment downloads with per-proxy rotation."""
 from __future__ import annotations
 import asyncio
 import logging
@@ -15,8 +15,14 @@ logger = logging.getLogger(__name__)
 
 class DownloadPool:
     """
-    Manages a bounded pool of concurrent segment download coroutines.
-    Feed segments via the queue; results tracked via ProgressTracker.
+    Manages a bounded pool of concurrent segment downloads.
+
+    Each concurrent worker slot cycles through the proxy list independently.
+    When a segment download fails, the next retry automatically uses the next
+    proxy in the pool, distributing load and routing around rate-limited proxies.
+
+    Effective concurrency is capped at the number of available proxies so that
+    every concurrent download has a distinct proxy where possible.
     """
 
     def __init__(
@@ -33,7 +39,6 @@ class DownloadPool:
         tracker: ProgressTracker,
     ):
         self.job_id = job_id
-        self.concurrency = concurrency
         self.headers = headers
         self.proxy_urls = proxy_urls
         self.timeout = timeout
@@ -41,45 +46,84 @@ class DownloadPool:
         self.output_dir = output_dir
         self.segment_repo = segment_repo
         self.tracker = tracker
-        self._semaphore = asyncio.Semaphore(concurrency)
-        self._proxy_idx = 0
 
-    def _next_proxy(self) -> str | None:
+        # Cap concurrency to proxy count so each slot has a unique proxy.
+        # When no proxies are configured, use full concurrency (direct download).
+        self.concurrency = (
+            min(concurrency, len(proxy_urls)) if proxy_urls else concurrency
+        )
+        self._semaphore = asyncio.Semaphore(self.concurrency)
+        self._proxy_idx = 0
+        self._proxy_lock = asyncio.Lock()
+
+    async def _next_proxy(self) -> str | None:
+        """Return the next proxy in round-robin order (thread-safe)."""
         if not self.proxy_urls:
             return None
-        proxy = self.proxy_urls[self._proxy_idx % len(self.proxy_urls)]
-        self._proxy_idx += 1
+        async with self._proxy_lock:
+            proxy = self.proxy_urls[self._proxy_idx % len(self.proxy_urls)]
+            self._proxy_idx += 1
         return proxy
 
     async def run(self, segments: list[Segment]) -> tuple[int, int]:
         """
-        Download all segments concurrently (bounded by semaphore).
+        Download all segments concurrently.
         Returns (done_count, failed_count).
         """
-        tasks = []
-        for seg in segments:
-            dest = self.output_dir / str(self.job_id) / "segs" / f"{seg.index:06d}.ts"
-            task = asyncio.create_task(
-                self._bounded_download(seg, dest)
+        tasks = [
+            asyncio.create_task(
+                self._bounded_download(
+                    seg,
+                    self.output_dir / str(self.job_id) / "segs" / f"{seg.index:06d}.ts",
+                )
             )
-            tasks.append(task)
-
+            for seg in segments
+        ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         done = sum(1 for r in results if r is True)
-        failed = sum(1 for r in results if r is not True)
+        failed = len(results) - done
         return done, failed
 
     async def _bounded_download(self, seg: Segment, dest: Path) -> bool:
+        """
+        Download one segment, retrying up to max_retries times.
+        Each retry rotates to the next proxy in the pool.
+        The ProgressTracker is only notified on the final outcome.
+        """
         async with self._semaphore:
-            return await download_segment(
-                segment_id=seg.id,
-                segment_index=seg.index,
-                url=seg.url,
-                dest_path=dest,
-                headers=self.headers,
-                proxy_url=self._next_proxy(),
-                timeout=self.timeout,
-                max_retries=self.max_retries,
-                segment_repo=self.segment_repo,
-                tracker=self.tracker,
-            )
+            last_error = ""
+            for attempt in range(self.max_retries + 1):
+                proxy = await self._next_proxy()
+                is_final = attempt == self.max_retries
+
+                ok = await download_segment(
+                    segment_id=seg.id,
+                    segment_index=seg.index,
+                    url=seg.url,
+                    dest_path=dest,
+                    headers=self.headers,
+                    proxy_url=proxy,
+                    timeout=self.timeout,
+                    max_retries=0,          # one HTTP attempt per call; pool handles rotation
+                    segment_repo=self.segment_repo,
+                    tracker=self.tracker,
+                    notify_tracker=is_final, # only count in tracker on last attempt
+                )
+
+                if ok:
+                    # Succeeded on a non-final attempt — tracker was skipped, notify now
+                    if not is_final:
+                        nbytes = dest.stat().st_size if dest.exists() else 0
+                        await self.tracker.record_done(seg.index, nbytes)
+                    return True
+
+                if not is_final:
+                    logger.debug(
+                        "Segment %d attempt %d/%d failed (proxy=%s), rotating",
+                        seg.index, attempt + 1, self.max_retries + 1,
+                        proxy or "direct",
+                    )
+                    # Brief backoff before trying next proxy
+                    await asyncio.sleep(min(2 ** attempt, 8))
+
+            return False

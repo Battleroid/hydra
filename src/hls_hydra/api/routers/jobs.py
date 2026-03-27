@@ -6,9 +6,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from hls_hydra.api.deps import get_job_manager
+from hls_hydra.api.deps import get_db, get_job_manager
 from hls_hydra.db.models import JobStatus
+from hls_hydra.db.repositories.log_repo import LogRepo
+from hls_hydra.db.repositories.segment_repo import SegmentRepo
 from hls_hydra.job.manager import JobManager
 from hls_hydra.job.state import InvalidStateTransitionError
 
@@ -18,6 +21,21 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 class CreateJobRequest(BaseModel):
     url: str  # page URL to rip (not a stream URL)
     config: dict[str, Any] = {}
+
+
+class SegmentResponse(BaseModel):
+    id: int
+    index: int
+    state: str
+    proxy_used: str | None
+    bytes_downloaded: int
+    file_path: str | None
+
+
+class LogEntryResponse(BaseModel):
+    ts: datetime
+    level: str
+    msg: str
 
 
 class JobResponse(BaseModel):
@@ -104,3 +122,37 @@ async def cancel_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manage
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     await mgr.cancel_job(job_id)
+
+
+@router.get("/{job_id}/segments", response_model=list[SegmentResponse])
+async def get_job_segments(
+    job_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    repo = SegmentRepo(db)
+    segments = await repo.get_all(job_id)
+    return [
+        SegmentResponse(
+            id=s.id,
+            index=s.index,
+            state=s.state,
+            proxy_used=s.proxy_used,
+            bytes_downloaded=s.bytes_downloaded or 0,
+            file_path=s.file_path,
+        )
+        for s in segments
+    ]
+
+
+@router.get("/{job_id}/logs", response_model=list[LogEntryResponse])
+async def get_job_logs(
+    job_id: uuid.UUID,
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+):
+    repo = LogRepo(db)
+    logs = await repo.get_job_logs(job_id, limit=limit)
+    return [
+        LogEntryResponse(ts=log.ts, level=log.level, msg=log.msg)
+        for log in logs
+    ]

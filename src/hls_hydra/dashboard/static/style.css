@@ -355,7 +355,7 @@ tbody tr:hover { background: var(--row-hover); }
 
 .col-id     { width: 9rem; font-family: monospace; font-size: 0.82rem; color: var(--text-muted); }
 .col-url    { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.col-status { width: 8rem; }
+.col-status { width: 10rem; }
 .col-created { width: 10rem; font-size: 0.85rem; color: var(--text-muted); }
 .col-actions { width: 9rem; }
 .col-health { width: 9rem; }
@@ -509,3 +509,197 @@ textarea::placeholder { color: var(--text-muted); }
 .log-line.event   { color: var(--text); }
 .log-line.error   { color: var(--color-failed); }
 .log-line.success { color: var(--color-done); }
+
+/* ── Clickable job rows ──────────────────────────────────────────────────── */
+
+.row-clickable { cursor: pointer; }
+.row-clickable.row-expanded > td {
+  background: var(--surface-hover);
+  border-bottom: none;
+}
+
+/* ── Mini progress bar (in job row status cell) ──────────────────────────── */
+
+.progress-mini-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+
+.progress-mini-track {
+  flex: 1;
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+  min-width: 2.5rem;
+}
+
+.progress-mini-fill {
+  height: 100%;
+  background: var(--color-done);
+  border-radius: 2px;
+  transition: width 0.35s ease;
+}
+
+.progress-mini-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── Inline error text in status cell ────────────────────────────────────── */
+
+.error-inline {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--color-failed);
+  margin-top: 0.2rem;
+  word-break: break-word;
+  line-height: 1.4;
+}
+
+/* ── Job detail row ──────────────────────────────────────────────────────── */
+
+.job-detail-row > td {
+  padding: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.job-detail-row:hover > td { background: var(--bg); }
+
+.detail-panel {
+  padding: 1rem 1.25rem 1.25rem;
+  margin: 0 0 0.25rem;
+  border-left: 3px solid var(--accent);
+  margin-left: 0.5rem;
+}
+
+.detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.85rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.detail-header-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.detail-body {
+  display: flex;
+  gap: 2rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.detail-left  { flex: 1; min-width: 260px; }
+.detail-right { flex: 2; min-width: 200px; }
+
+.detail-section-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 0.5rem;
+}
+
+.detail-meta-row {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.22rem 0;
+  font-size: 0.83rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.detail-meta-row:last-child { border-bottom: none; }
+
+.detail-meta-key {
+  flex: 0 0 5.5rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.detail-meta-val {
+  flex: 1;
+  word-break: break-all;
+  min-width: 0;
+}
+
+/* ── Segment grid ────────────────────────────────────────────────────────── */
+
+.seg-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.seg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  cursor: default;
+}
+
+.seg-dot.seg-pending     { background: rgba(156,163,175,.35); }
+.seg-dot.seg-downloading { background: var(--color-running); }
+.seg-dot.seg-done        { background: var(--color-done); }
+.seg-dot.seg-failed      { background: var(--color-failed); }
+
+/* ── Detail logs ─────────────────────────────────────────────────────────── */
+
+.detail-logs-section { margin-top: 0.75rem; }
+
+.detail-logs {
+  max-height: 180px;
+  overflow-y: auto;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  font-size: 0.78rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  line-height: 1.55;
+}
+
+.detail-logs::-webkit-scrollbar       { width: 5px; }
+.detail-logs::-webkit-scrollbar-track { background: transparent; }
+.detail-logs::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+.detail-log-line {
+  display: flex;
+  gap: 0.65rem;
+  padding: 0.1rem 0;
+  color: var(--text-muted);
+  align-items: baseline;
+}
+
+.detail-log-ts {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.detail-log-level {
+  flex-shrink: 0;
+  font-weight: 700;
+  width: 4rem;
+  text-transform: uppercase;
+}
+
+.detail-log-line.detail-log-info    { color: var(--text); }
+.detail-log-line.detail-log-warning { color: var(--color-paused); }
+.detail-log-line.detail-log-error   { color: var(--color-failed); }
+.detail-log-line.detail-log-debug   { color: var(--text-muted); }
+
+.detail-empty {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
