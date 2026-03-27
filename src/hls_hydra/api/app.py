@@ -1,0 +1,96 @@
+"""FastAPI application factory."""
+from __future__ import annotations
+import logging
+import uuid
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+from hls_hydra.api import deps
+from hls_hydra.api.middleware import add_middleware
+from hls_hydra.api.routers import jobs, proxies, segments, system
+from hls_hydra.api.ws.manager import ws_manager
+from hls_hydra.config import get_settings
+from hls_hydra.db.engine import make_engine, make_session_factory
+from hls_hydra.db.models import Base
+from hls_hydra.job.manager import JobManager
+from hls_hydra.job.scheduler import HydraScheduler
+from hls_hydra.logging_setup import configure_logging
+from hls_hydra.proxy.manager import ProxyManager
+
+logger = logging.getLogger(__name__)
+
+
+def create_app() -> FastAPI:
+    configure_logging()
+    settings = get_settings()
+
+    app = FastAPI(
+        title="HLS Hydra",
+        description="Non-DRM media ripper — submit a page URL, get the video.",
+        version="0.1.0",
+    )
+
+    add_middleware(app)
+
+    # Include routers
+    app.include_router(jobs.router, prefix="/api/v1")
+    app.include_router(segments.router, prefix="/api/v1")
+    app.include_router(proxies.router, prefix="/api/v1")
+    app.include_router(system.router, prefix="/api/v1")
+
+    # WebSocket endpoint
+    @app.websocket("/ws/events")
+    async def ws_events(websocket: WebSocket):
+        cid = await ws_manager.connect(websocket)
+        try:
+            while True:
+                # Keep alive — client can send pings
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            ws_manager.disconnect(cid)
+
+    # Startup
+    @app.on_event("startup")
+    async def startup():
+        engine = make_engine(settings.database_url)
+        # Create tables if not using alembic
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        session_factory = make_session_factory(engine)
+        deps.set_session_factory(session_factory)
+
+        job_mgr = JobManager(
+            session_factory=session_factory,
+            ws_broadcast=ws_manager.broadcast,
+        )
+        await job_mgr.on_startup()
+        deps.set_job_manager(job_mgr)
+
+        proxy_mgr = ProxyManager(session_factory=session_factory)
+        deps.set_proxy_manager(proxy_mgr)
+
+        # Start background health check scheduler
+        scheduler = HydraScheduler()
+        scheduler.add_interval_job(
+            proxy_mgr._run_health_checks,
+            seconds=settings.proxy_health_check_interval,
+            job_id="proxy_health_check",
+        )
+        await scheduler.start()
+        app.state.scheduler = scheduler
+        app.state.engine = engine
+        logger.info("HLS Hydra started on %s:%d", settings.api_host, settings.api_port)
+
+    @app.on_event("shutdown")
+    async def shutdown():
+        if hasattr(app.state, "scheduler"):
+            await app.state.scheduler.shutdown()
+        if hasattr(app.state, "engine"):
+            await app.state.engine.dispose()
+
+    # Mount dashboard last (catches all unmatched routes)
+    from hls_hydra.dashboard.router import mount_dashboard
+    mount_dashboard(app)
+
+    return app
