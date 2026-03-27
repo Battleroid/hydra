@@ -1,5 +1,7 @@
 # Writing Custom Site Plugins for HLS Hydra
 
+> **Full guide:** see [PLUGINS.md](../../../../../PLUGINS.md) at the project root for patterns covering API-based sites, authenticated sessions, token construction, and Playwright-based plugins.
+
 Site plugins let you provide custom extraction logic for specific websites that
 the built-in pipeline layers may not handle well (e.g. sites that require
 special authentication flows, obfuscated stream URLs, or proprietary APIs).
