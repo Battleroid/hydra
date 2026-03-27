@@ -1,0 +1,106 @@
+"""Job CRUD and lifecycle endpoints."""
+from __future__ import annotations
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+
+from hls_hydra.api.deps import get_job_manager
+from hls_hydra.db.models import JobStatus
+from hls_hydra.job.manager import JobManager
+from hls_hydra.job.state import InvalidStateTransitionError
+
+router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+class CreateJobRequest(BaseModel):
+    url: str  # page URL to rip (not a stream URL)
+    config: dict[str, Any] = {}
+
+
+class JobResponse(BaseModel):
+    id: str
+    url: str
+    status: str
+    stream_url: str | None
+    stream_format: str | None
+    output_path: str | None
+    drm_protected: bool
+    config: dict[str, Any]
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    error_msg: str | None
+
+    @classmethod
+    def from_orm(cls, job) -> "JobResponse":
+        return cls(
+            id=str(job.id),
+            url=job.url,
+            status=job.status,
+            stream_url=job.stream_url,
+            stream_format=job.stream_format,
+            output_path=job.output_path,
+            drm_protected=job.drm_protected,
+            config=job.config or {},
+            created_at=job.created_at,
+            started_at=job.started_at,
+            ended_at=job.ended_at,
+            error_msg=job.error_msg,
+        )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=JobResponse)
+async def create_job(
+    body: CreateJobRequest,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    job = await mgr.create_job(url=body.url, config=body.config)
+    return JobResponse.from_orm(job)
+
+
+@router.get("", response_model=list[JobResponse])
+async def list_jobs(
+    limit: int = 50,
+    offset: int = 0,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    jobs = await mgr.list_jobs(limit=limit, offset=offset)
+    return [JobResponse.from_orm(j) for j in jobs]
+
+
+@router.get("/{job_id}", response_model=JobResponse)
+async def get_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return JobResponse.from_orm(job)
+
+
+@router.post("/{job_id}/start", response_model=JobResponse)
+async def start_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    try:
+        job = await mgr.start_job(job_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except InvalidStateTransitionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return JobResponse.from_orm(job)
+
+
+@router.post("/{job_id}/pause", status_code=status.HTTP_204_NO_CONTENT)
+async def pause_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await mgr.pause_job(job_id)
+
+
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await mgr.cancel_job(job_id)
