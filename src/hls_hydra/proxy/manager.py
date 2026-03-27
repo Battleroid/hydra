@@ -141,18 +141,24 @@ class ProxyManager:
             proxies.append(proxy)
         return proxies
 
+    def _has_free_sources(self) -> bool:
+        s = self._settings
+        return bool(s.proxy_free_list_url or s.proxy_free_list_file)
+
     async def auto_spawn_if_needed(self, reason: str = "") -> list:
         """
-        Check the healthy proxy pool and spawn cloud proxies if below the minimum.
+        Check the healthy proxy pool and top it up according to proxy_source_preference:
 
-        Decision order:
-        1. If no providers configured — skip.
-        2. Check free proxy sources first; if they bring pool above minimum — skip cloud.
-        3. Enforce hard budget limit; raise ProxyBudgetExceededError if hit.
-        4. Warn (log) at soft budget limit but continue.
-        5. Use the configured strategy to pick which provider to spawn from.
+          free_first  – refresh free proxy list; only cloud-spawn if pool still below minimum.
+          cloud_first – skip free list; cloud-spawn immediately.
+          balanced    – run free-list refresh and cloud spawn concurrently; accept both.
 
-        Returns newly spawned Proxy ORM objects (empty list if nothing was spawned).
+        Budget enforcement (cloud only):
+          - hard limit: never exceed proxy_budget_hard_limit (raises ProxyBudgetExceededError)
+          - soft limit: log a warning but continue
+          - provider chosen via proxy_spawn_strategy
+
+        Returns newly cloud-spawned Proxy ORM objects (empty list if nothing was spawned).
         """
         settings = self._settings
         providers = settings.proxy_auto_spawn_providers
@@ -167,64 +173,90 @@ class ProxyManager:
             if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
                 return []
 
-            # Try free proxies first before touching cloud budget
-            if settings.proxy_free_list_url or settings.proxy_free_list_file:
-                added = await self._refresh_free_proxies()
-                if added > 0:
-                    # Re-check healthy count
-                    async with self._session_factory() as session:
-                        active = await ProxyRepository(session).get_all_active()
-                    healthy = [p for p in active if p.health >= 0.3]
-                    if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
-                        return []
+            preference = settings.proxy_source_preference
 
-            # Budget checks
-            cloud_count = await self._count_active_cloud_proxies()
-            hard = settings.proxy_budget_hard_limit
-            soft = settings.proxy_budget_soft_limit
+            if preference == "cloud_first":
+                # Skip free list — go straight to cloud
+                pass
 
-            if hard > 0 and cloud_count >= hard:
-                logger.error(
-                    "Hard proxy budget reached (%d/%d). Not spawning more cloud proxies.",
-                    cloud_count, hard,
-                )
-                raise ProxyBudgetExceededError(
-                    f"Hard proxy budget of {hard} reached (active cloud proxies: {cloud_count})"
-                )
+            elif preference == "free_first":
+                # Exhaust free proxies first; cloud only if pool still too small
+                if self._has_free_sources():
+                    added = await self._refresh_free_proxies()
+                    if added > 0:
+                        async with self._session_factory() as session:
+                            active = await ProxyRepository(session).get_all_active()
+                        healthy = [p for p in active if p.health >= 0.3]
+                        if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
+                            return []
 
-            if soft > 0 and cloud_count >= soft:
-                logger.warning(
-                    "Soft proxy budget reached (%d/%d cloud proxies active). "
-                    "Spawning anyway but consider raising proxy_budget_soft_limit.",
-                    cloud_count, soft,
-                )
+            elif preference == "balanced":
+                # Run free-list refresh and cloud spawn concurrently; collect both
+                if self._has_free_sources():
+                    free_task = asyncio.create_task(self._refresh_free_proxies())
+                    cloud_task = asyncio.create_task(
+                        self._do_cloud_spawn(providers, settings, reason)
+                    )
+                    results = await asyncio.gather(free_task, cloud_task, return_exceptions=True)
+                    # _do_cloud_spawn may raise ProxyBudgetExceededError — re-raise it
+                    cloud_result = results[1]
+                    if isinstance(cloud_result, ProxyBudgetExceededError):
+                        raise cloud_result
+                    return cloud_result if isinstance(cloud_result, list) else []
+                # No free sources — fall through to regular cloud spawn below
 
-            # Pick provider using configured strategy
-            per_provider = await self._count_per_provider()
-            provider = self._strategy.pick(providers, per_provider)
+            return await self._do_cloud_spawn(providers, settings, reason)
 
-            logger.info(
-                "Auto-spawning %d proxy/proxies via %s "
-                "(strategy=%s, healthy=%d, min=%d, cloud_active=%d%s)",
-                settings.proxy_auto_spawn_count,
-                provider,
-                settings.proxy_spawn_strategy,
-                len(healthy),
-                settings.proxy_auto_spawn_min_healthy,
-                cloud_count,
-                f", reason: {reason}" if reason else "",
+    async def _do_cloud_spawn(self, providers: list[str], settings, reason: str) -> list:
+        """
+        Enforce budget limits and spawn cloud proxies from the next strategy-selected provider.
+        May raise ProxyBudgetExceededError if the hard limit has been reached.
+        Must NOT be called while self._lock is already held (spawning is I/O-bound).
+        """
+        cloud_count = await self._count_active_cloud_proxies()
+        hard = settings.proxy_budget_hard_limit
+        soft = settings.proxy_budget_soft_limit
+
+        if hard > 0 and cloud_count >= hard:
+            logger.error(
+                "Hard proxy budget reached (%d/%d). Not spawning more cloud proxies.",
+                cloud_count, hard,
             )
-            try:
-                spawned = await self.spawn_proxies(
-                    provider=provider,
-                    count=settings.proxy_auto_spawn_count,
-                    region=settings.proxy_auto_spawn_region,
-                )
-                logger.info("Auto-spawned %d proxy/proxies via %s", len(spawned), provider)
-                return spawned
-            except Exception as exc:
-                logger.warning("Auto-spawn via %s failed: %s", provider, exc)
-                return []
+            raise ProxyBudgetExceededError(
+                f"Hard proxy budget of {hard} reached (active cloud proxies: {cloud_count})"
+            )
+
+        if soft > 0 and cloud_count >= soft:
+            logger.warning(
+                "Soft proxy budget reached (%d/%d cloud proxies active). "
+                "Spawning anyway but consider raising proxy_budget_soft_limit.",
+                cloud_count, soft,
+            )
+
+        per_provider = await self._count_per_provider()
+        provider = self._strategy.pick(providers, per_provider)
+
+        logger.info(
+            "Auto-spawning %d proxy/proxies via %s "
+            "(strategy=%s, preference=%s, cloud_active=%d%s)",
+            settings.proxy_auto_spawn_count,
+            provider,
+            settings.proxy_spawn_strategy,
+            settings.proxy_source_preference,
+            cloud_count,
+            f", reason: {reason}" if reason else "",
+        )
+        try:
+            spawned = await self.spawn_proxies(
+                provider=provider,
+                count=settings.proxy_auto_spawn_count,
+                region=settings.proxy_auto_spawn_region,
+            )
+            logger.info("Auto-spawned %d proxy/proxies via %s", len(spawned), provider)
+            return spawned
+        except Exception as exc:
+            logger.warning("Auto-spawn via %s failed: %s", provider, exc)
+            return []
 
     async def teardown_auto_spawned(self, proxy_ids: list) -> None:
         """

@@ -47,6 +47,22 @@ class Settings(BaseSettings):
     proxy_free_list_file: Path | None = None # Local file path to a plain ip:port list
     proxy_free_list_check_before_add: bool = True  # health-check entries before adding
 
+    # Source preference when both free and cloud providers are configured.
+    #   free_first  – exhaust free proxies before touching cloud budget
+    #   cloud_first – spawn cloud immediately; ignore free list during auto-spawn
+    #   balanced    – run free-list refresh and cloud spawn concurrently
+    proxy_source_preference: str = "free_first"
+
+    @field_validator("proxy_source_preference")
+    @classmethod
+    def validate_source_preference(cls, v: str) -> str:
+        allowed = {"free_first", "cloud_first", "balanced"}
+        if v not in allowed:
+            raise ValueError(
+                f"proxy_source_preference must be one of {allowed}, got {v!r}"
+            )
+        return v
+
     # Cloud provider credentials (optional)
     do_api_token: SecretStr | None = None
     aws_access_key_id: SecretStr | None = None

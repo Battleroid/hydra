@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import asynccontextmanager
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -150,3 +150,142 @@ async def test_report_failure_deactivates_after_max_failures(manager, session_fa
     assert fetched is not None
     assert fetched.failures == 3
     assert fetched.is_active is False
+
+
+# ---------------------------------------------------------------------------
+# Source preference tests
+# ---------------------------------------------------------------------------
+
+def _make_manager_with_settings(session_factory, overrides: dict):
+    """Return a ProxyManager with specific settings overrides."""
+    from hls_hydra.config import Settings
+    settings = Settings(**overrides)
+    mgr = ProxyManager(session_factory=session_factory)
+    mgr._settings = settings
+    return mgr
+
+
+@pytest.mark.asyncio
+async def test_free_first_skips_cloud_when_free_proxies_suffice(session_factory):
+    """free_first: if free proxies bring the pool above minimum, cloud is never called."""
+    mgr = _make_manager_with_settings(session_factory, {
+        "proxy_auto_spawn_providers": ["digitalocean"],
+        "proxy_auto_spawn_min_healthy": 1,
+        "proxy_source_preference": "free_first",
+        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_check_before_add": False,
+    })
+
+    cloud_spawn = AsyncMock(return_value=[])
+    mgr._do_cloud_spawn = cloud_spawn
+
+    async def fake_refresh():
+        # Simulate adding one healthy proxy to the DB
+        await mgr.add_proxy(ip="1.2.3.4", port=8080)
+        return 1
+
+    mgr._refresh_free_proxies = fake_refresh
+
+    result = await mgr.auto_spawn_if_needed()
+    assert result == []
+    cloud_spawn.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_free_first_falls_through_to_cloud_when_free_insufficient(session_factory):
+    """free_first: cloud is called if free proxies don't bring pool to minimum."""
+    mgr = _make_manager_with_settings(session_factory, {
+        "proxy_auto_spawn_providers": ["digitalocean"],
+        "proxy_auto_spawn_min_healthy": 3,
+        "proxy_source_preference": "free_first",
+        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_check_before_add": False,
+        "proxy_budget_hard_limit": 0,
+        "proxy_budget_soft_limit": 0,
+    })
+
+    cloud_spawn = AsyncMock(return_value=["fake-proxy"])
+    mgr._do_cloud_spawn = cloud_spawn
+
+    async def fake_refresh():
+        await mgr.add_proxy(ip="1.2.3.4", port=8080)
+        return 1  # only 1 added — still below min of 3
+
+    mgr._refresh_free_proxies = fake_refresh
+
+    await mgr.auto_spawn_if_needed()
+    cloud_spawn.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cloud_first_skips_free_list(session_factory):
+    """cloud_first: _refresh_free_proxies is never called."""
+    mgr = _make_manager_with_settings(session_factory, {
+        "proxy_auto_spawn_providers": ["aws"],
+        "proxy_auto_spawn_min_healthy": 1,
+        "proxy_source_preference": "cloud_first",
+        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_budget_hard_limit": 0,
+        "proxy_budget_soft_limit": 0,
+    })
+
+    refresh = AsyncMock(return_value=1)
+    mgr._refresh_free_proxies = refresh
+    mgr._do_cloud_spawn = AsyncMock(return_value=["proxy"])
+
+    await mgr.auto_spawn_if_needed()
+    refresh.assert_not_called()
+    mgr._do_cloud_spawn.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_balanced_runs_both_concurrently(session_factory):
+    """balanced: both _refresh_free_proxies and _do_cloud_spawn are called."""
+    import asyncio as _asyncio
+
+    mgr = _make_manager_with_settings(session_factory, {
+        "proxy_auto_spawn_providers": ["gcp"],
+        "proxy_auto_spawn_min_healthy": 1,
+        "proxy_source_preference": "balanced",
+        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_budget_hard_limit": 0,
+        "proxy_budget_soft_limit": 0,
+    })
+
+    call_order: list[str] = []
+
+    async def fake_refresh():
+        call_order.append("free")
+        return 1
+
+    async def fake_cloud(providers, settings, reason):
+        call_order.append("cloud")
+        return ["proxy"]
+
+    mgr._refresh_free_proxies = fake_refresh
+    mgr._do_cloud_spawn = fake_cloud
+
+    result = await mgr.auto_spawn_if_needed()
+    assert result == ["proxy"]
+    assert set(call_order) == {"free", "cloud"}
+
+
+@pytest.mark.asyncio
+async def test_balanced_no_free_sources_uses_cloud_only(session_factory):
+    """balanced with no free sources still falls through to cloud spawn."""
+    mgr = _make_manager_with_settings(session_factory, {
+        "proxy_auto_spawn_providers": ["aws"],
+        "proxy_auto_spawn_min_healthy": 1,
+        "proxy_source_preference": "balanced",
+        # no free list configured
+        "proxy_budget_hard_limit": 0,
+        "proxy_budget_soft_limit": 0,
+    })
+
+    refresh = AsyncMock(return_value=0)
+    mgr._refresh_free_proxies = refresh
+    mgr._do_cloud_spawn = AsyncMock(return_value=["proxy"])
+
+    await mgr.auto_spawn_if_needed()
+    refresh.assert_not_called()
+    mgr._do_cloud_spawn.assert_called_once()
