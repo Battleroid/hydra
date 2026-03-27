@@ -441,21 +441,21 @@ function renderDownloadsGrid(jobs) {
   }
   done.sort((a, b) => new Date(b.ended_at || b.created_at) - new Date(a.ended_at || a.created_at));
   grid.innerHTML = done.map(buildVideoCard).join("");
+  done.forEach(j => loadPreview(j.id));
 }
 
 function buildVideoCard(job) {
   const filename = job.output_path ? job.output_path.split("/").pop() : "output";
   return `
 <div class="video-card" id="vcard-${job.id}">
-  <div class="preview-wrap" id="preview-${job.id}" onclick="loadPreview('${job.id}')">
-    <div class="preview-placeholder">▶</div>
+  <div class="preview-wrap" id="preview-${job.id}">
+    <div class="preview-placeholder preview-loading">⟳</div>
   </div>
   <div class="video-card-body">
     <div class="video-card-url" title="${escHtml(job.url)}">${escHtml(job.url)}</div>
     <div class="video-card-meta">${escHtml(filename)} · ${formatDate(job.ended_at)}</div>
     <div class="video-card-actions">
       <a class="btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">Download</a>
-      <button class="btn-sm" onclick="loadPreview('${job.id}')">Preview</button>
     </div>
   </div>
 </div>`.trim();
@@ -464,7 +464,6 @@ function buildVideoCard(job) {
 function loadPreview(jobId) {
   const wrap = document.getElementById(`preview-${jobId}`);
   if (!wrap || wrap.querySelector("img")) return;
-  wrap.innerHTML = `<div class="preview-placeholder preview-loading">⟳</div>`;
   const img = new Image();
   img.onload = () => { wrap.innerHTML = ""; wrap.appendChild(img); };
   img.onerror = () => {
