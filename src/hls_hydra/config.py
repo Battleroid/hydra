@@ -1,13 +1,133 @@
-"""Application configuration via pydantic-settings."""
+"""
+Application configuration.
+
+Priority order (highest → lowest):
+  1. Environment variables / .env file
+  2. config.yaml (path from HYDRA_CONFIG env var, default: ./config.yaml)
+  3. Built-in defaults
+
+YAML keys use a clean nested structure; see config.yaml.example for reference.
+"""
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from pydantic import SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+
+# ---------------------------------------------------------------------------
+# YAML config source
+# ---------------------------------------------------------------------------
+
+def _flatten_yaml(data: dict) -> dict:
+    """
+    Convert the nested config.yaml structure into the flat key names used by
+    pydantic-settings (same names as environment variables, lowercased).
+    """
+    out: dict[str, Any] = {}
+
+    def pick(src: dict, *keys: str, prefix: str = "") -> None:
+        for k in keys:
+            if k in src:
+                out[f"{prefix}{k}" if prefix else k] = src[k]
+
+    # Top-level passthrough
+    pick(data, "database_url")
+
+    # download:
+    if "download" in data:
+        pick(data["download"],
+             "max_concurrent_segments", "segment_timeout_seconds",
+             "max_retries_per_segment", "output_dir")
+
+    # proxy:
+    if "proxy" in data:
+        p = data["proxy"]
+        pick(p, "source_preference", "spawn_strategy",
+             "health_check_interval", "max_failures", prefix="proxy_")
+
+        if "auto_spawn" in p:
+            a = p["auto_spawn"]
+            for yaml_k, flat_k in {
+                "providers":          "proxy_auto_spawn_providers",
+                "region":             "proxy_auto_spawn_region",
+                "count":              "proxy_auto_spawn_count",
+                "min_healthy":        "proxy_auto_spawn_min_healthy",
+                "failure_threshold":  "proxy_auto_spawn_failure_threshold",
+                "teardown":           "proxy_auto_teardown",
+            }.items():
+                if yaml_k in a:
+                    out[flat_k] = a[yaml_k]
+
+        if "budget" in p:
+            b = p["budget"]
+            if "soft_limit" in b: out["proxy_budget_soft_limit"] = b["soft_limit"]
+            if "hard_limit" in b: out["proxy_budget_hard_limit"] = b["hard_limit"]
+
+        if "free_list" in p:
+            fl = p["free_list"]
+            if "url"              in fl: out["proxy_free_list_url"]              = fl["url"]
+            if "file"             in fl: out["proxy_free_list_file"]             = fl["file"]
+            if "check_before_add" in fl: out["proxy_free_list_check_before_add"] = fl["check_before_add"]
+
+    # cloud:
+    if "cloud" in data:
+        c = data["cloud"]
+        if "digitalocean" in c and "api_token" in c["digitalocean"]:
+            out["do_api_token"] = c["digitalocean"]["api_token"]
+        if "aws" in c:
+            pick(c["aws"], "access_key_id", "secret_access_key", "region", prefix="aws_")
+        if "gcp" in c and "project_id" in c["gcp"]:
+            out["gcp_project_id"] = c["gcp"]["project_id"]
+        if "flyio" in c:
+            if "api_token" in c["flyio"]: out["flyio_api_token"] = c["flyio"]["api_token"]
+            if "app_name"  in c["flyio"]: out["flyio_app_name"]  = c["flyio"]["app_name"]
+
+    # api:
+    if "api" in data:
+        pick(data["api"], "host", "port", "cors_origins", prefix="api_")
+
+    # plugins:
+    if "plugins" in data and "dir" in data["plugins"]:
+        out["hydra_plugins_dir"] = data["plugins"]["dir"]
+
+    return out
+
+
+class YamlConfigSource(PydanticBaseSettingsSource):
+    """Load settings from a YAML file, with lower priority than env / .env."""
+
+    def __init__(self, settings_cls):
+        super().__init__(settings_cls)
+        self._data: dict[str, Any] = {}
+
+        config_path = Path(os.environ.get("HYDRA_CONFIG", "config.yaml"))
+        if config_path.exists():
+            try:
+                import yaml  # type: ignore[import-untyped]
+                raw = yaml.safe_load(config_path.read_text()) or {}
+                self._data = _flatten_yaml(raw)
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "Could not load %s: %s", config_path, exc
+                )
+
+    def get_field_value(self, field, field_name):  # type: ignore[override]
+        return self._data.get(field_name), field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {k: v for k, v in self._data.items() if v is not None}
+
+
+# ---------------------------------------------------------------------------
+# Settings model
+# ---------------------------------------------------------------------------
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -26,44 +146,29 @@ class Settings(BaseSettings):
     proxy_max_failures: int = 3
 
     # Automatic proxy spawning
-    # Comma-separated list of cloud providers to enable (digitalocean, aws, gcp, flyio).
-    # Single value also accepted: proxy_auto_spawn_providers=digitalocean
     proxy_auto_spawn_providers: list[str] = []
     proxy_auto_spawn_region: str = "us-east-1"
-    proxy_auto_spawn_count: int = 2          # how many to spawn per trigger
-    proxy_auto_spawn_min_healthy: int = 1    # spawn if healthy pool drops below this
-    proxy_auto_spawn_failure_threshold: float = 0.4  # spawn more if segment failure rate exceeds this
-    proxy_auto_teardown: bool = True         # destroy auto-spawned proxies when job finishes
+    proxy_auto_spawn_count: int = 2
+    proxy_auto_spawn_min_healthy: int = 1
+    proxy_auto_spawn_failure_threshold: float = 0.4
+    proxy_auto_teardown: bool = True
 
     # Provider selection strategy: round_robin | least_used | random | priority
     proxy_spawn_strategy: str = "round_robin"
 
-    # Proxy budget limits (cloud spawning only; 0 = unlimited)
-    proxy_budget_soft_limit: int = 10  # warn and stop spawning when active cloud proxies reach this
-    proxy_budget_hard_limit: int = 20  # absolute max; never exceed this
+    # Proxy budget (cloud only; 0 = unlimited)
+    proxy_budget_soft_limit: int = 10
+    proxy_budget_hard_limit: int = 20
 
-    # Free / public proxy list (loaded at startup and/or on demand)
-    proxy_free_list_url: str | None = None   # HTTP(S) URL to a plain ip:port list
-    proxy_free_list_file: Path | None = None # Local file path to a plain ip:port list
-    proxy_free_list_check_before_add: bool = True  # health-check entries before adding
+    # Free / public proxy list
+    proxy_free_list_url: str | None = None
+    proxy_free_list_file: Path | None = None
+    proxy_free_list_check_before_add: bool = True
 
-    # Source preference when both free and cloud providers are configured.
-    #   free_first  – exhaust free proxies before touching cloud budget
-    #   cloud_first – spawn cloud immediately; ignore free list during auto-spawn
-    #   balanced    – run free-list refresh and cloud spawn concurrently
+    # Source preference: free_first | cloud_first | balanced
     proxy_source_preference: str = "free_first"
 
-    @field_validator("proxy_source_preference")
-    @classmethod
-    def validate_source_preference(cls, v: str) -> str:
-        allowed = {"free_first", "cloud_first", "balanced"}
-        if v not in allowed:
-            raise ValueError(
-                f"proxy_source_preference must be one of {allowed}, got {v!r}"
-            )
-        return v
-
-    # Cloud provider credentials (optional)
+    # Cloud provider credentials
     do_api_token: SecretStr | None = None
     aws_access_key_id: SecretStr | None = None
     aws_secret_access_key: SecretStr | None = None
@@ -72,20 +177,31 @@ class Settings(BaseSettings):
     flyio_api_token: SecretStr | None = None
     flyio_app_name: str | None = None
 
-    # API settings
+    # API
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     cors_origins: list[str] = ["*"]
 
-    # Plugin settings
+    # Plugins
     hydra_plugins_dir: Path | None = None
+
+    # ------------------------------------------------------------------
+    # Validators
+    # ------------------------------------------------------------------
+
+    @field_validator("proxy_source_preference")
+    @classmethod
+    def validate_source_preference(cls, v: str) -> str:
+        allowed = {"free_first", "cloud_first", "balanced"}
+        if v not in allowed:
+            raise ValueError(f"proxy_source_preference must be one of {allowed}, got {v!r}")
+        return v
 
     @field_validator("proxy_auto_spawn_providers", mode="before")
     @classmethod
-    def parse_providers(cls, v: str | list[str]) -> list[str]:
+    def parse_providers(cls, v) -> list[str]:
         if isinstance(v, str):
             try:
-                import json
                 parsed = json.loads(v)
                 if isinstance(parsed, list):
                     return [p.strip() for p in parsed if p.strip()]
@@ -96,7 +212,7 @@ class Settings(BaseSettings):
 
     @field_validator("cors_origins", mode="before")
     @classmethod
-    def parse_cors_origins(cls, v: str | list[str]) -> list[str]:
+    def parse_cors_origins(cls, v) -> list[str]:
         if isinstance(v, str):
             try:
                 parsed = json.loads(v)
@@ -104,10 +220,26 @@ class Settings(BaseSettings):
                     return parsed
             except (json.JSONDecodeError, ValueError):
                 pass
-            # Treat as comma-separated
-            return [origin.strip() for origin in v.split(",") if origin.strip()]
+            return [o.strip() for o in v.split(",") if o.strip()]
         return v
 
+    # ------------------------------------------------------------------
+    # Custom settings source chain: env > .env > config.yaml > defaults
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        **_kwargs,
+    ):
+        return (init_settings, env_settings, dotenv_settings, YamlConfigSource(settings_cls))
+
+
+# ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

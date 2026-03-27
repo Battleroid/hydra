@@ -176,8 +176,16 @@ class ProxyManager:
             preference = settings.proxy_source_preference
 
             if preference == "cloud_first":
-                # Skip free list — go straight to cloud
-                pass
+                # Cloud first; fall back to free proxies only if hard budget is exhausted
+                try:
+                    return await self._do_cloud_spawn(providers, settings, reason)
+                except ProxyBudgetExceededError:
+                    if self._has_free_sources():
+                        logger.info(
+                            "Cloud budget exhausted (cloud_first), falling back to free proxies"
+                        )
+                        await self._refresh_free_proxies()
+                    return []
 
             elif preference == "free_first":
                 # Exhaust free proxies first; cloud only if pool still too small
@@ -322,8 +330,39 @@ class ProxyManager:
         return total
 
     async def load_free_proxies_now(self) -> int:
-        """
-        Public method: trigger an immediate free-proxy refresh.
-        Returns the number of proxies added.
-        """
+        """Trigger an immediate free-proxy refresh. Returns the number of proxies added."""
         return await self._refresh_free_proxies()
+
+    def update_settings(self, **kwargs) -> None:
+        """
+        Update proxy manager settings at runtime without a restart.
+        Recreates the spawn strategy if proxy_spawn_strategy is changed.
+        """
+        for key, value in kwargs.items():
+            if hasattr(self._settings, key):
+                object.__setattr__(self._settings, key, value)
+            else:
+                raise ValueError(f"Unknown setting: {key!r}")
+        if "proxy_spawn_strategy" in kwargs:
+            self._strategy = make_strategy(self._settings.proxy_spawn_strategy)
+
+    def get_proxy_settings(self) -> dict:
+        """Return current proxy-related settings as a plain dict."""
+        s = self._settings
+        return {
+            "proxy_source_preference": s.proxy_source_preference,
+            "proxy_spawn_strategy": s.proxy_spawn_strategy,
+            "proxy_auto_spawn_providers": s.proxy_auto_spawn_providers,
+            "proxy_auto_spawn_region": s.proxy_auto_spawn_region,
+            "proxy_auto_spawn_count": s.proxy_auto_spawn_count,
+            "proxy_auto_spawn_min_healthy": s.proxy_auto_spawn_min_healthy,
+            "proxy_auto_spawn_failure_threshold": s.proxy_auto_spawn_failure_threshold,
+            "proxy_auto_teardown": s.proxy_auto_teardown,
+            "proxy_budget_soft_limit": s.proxy_budget_soft_limit,
+            "proxy_budget_hard_limit": s.proxy_budget_hard_limit,
+            "proxy_free_list_url": s.proxy_free_list_url,
+            "proxy_free_list_file": str(s.proxy_free_list_file) if s.proxy_free_list_file else None,
+            "proxy_free_list_check_before_add": s.proxy_free_list_check_before_add,
+            "proxy_health_check_interval": s.proxy_health_check_interval,
+            "proxy_max_failures": s.proxy_max_failures,
+        }

@@ -1,48 +1,57 @@
 /* HLS Hydra — dashboard app.js */
 "use strict";
 
-const API_BASE = "/api/v1";
+const API = "/api/v1";
 
-// ── WebSocket ──────────────────────────────────────────────────────────────
+// ── Tab navigation ───────────────────────────────────────────────────────
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.tab;
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${target}`).classList.add("active");
+    if (target === "proxies") loadProxies();
+    if (target === "settings") loadSettings();
+  });
+});
+
+// ── WebSocket ────────────────────────────────────────────────────────────
 
 let ws = null;
 let wsReconnectTimer = null;
-const WS_RECONNECT_MS = 4000;
 
 function wsConnect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const url = `${proto}://${location.host}/ws/events`;
-
-  ws = new WebSocket(url);
+  ws = new WebSocket(`${proto}://${location.host}/ws/events`);
 
   ws.addEventListener("open", () => {
     setWsStatus(true);
     appendLog("WebSocket connected.", "success");
-    if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
   });
 
   ws.addEventListener("close", () => {
     setWsStatus(false);
     appendLog("WebSocket disconnected. Reconnecting…", "error");
-    wsReconnectTimer = setTimeout(wsConnect, WS_RECONNECT_MS);
+    wsReconnectTimer = setTimeout(wsConnect, 4000);
   });
 
-  ws.addEventListener("error", () => {
-    appendLog("WebSocket error.", "error");
-  });
+  ws.addEventListener("error", () => appendLog("WebSocket error.", "error"));
 
-  ws.addEventListener("message", (evt) => {
+  ws.addEventListener("message", evt => {
     let data;
     try { data = JSON.parse(evt.data); } catch { return; }
     handleWsEvent(data);
   });
 }
 
-function handleWsEvent(data) {
-  const { type, job_id, status, segments_done, total_segments, message, error } = data;
-
+function handleWsEvent({ type, job_id, status, segments_done, total_segments, message, error }) {
   if (type === "job_status") {
-    appendLog(`[${shortId(job_id)}] status → ${status}${segments_done != null ? ` (${segments_done}/${total_segments ?? "?"} segs)` : ""}`, "event");
+    const seg = segments_done != null ? ` (${segments_done}/${total_segments ?? "?"} segs)` : "";
+    appendLog(`[${shortId(job_id)}] status → ${status}${seg}`, "event");
     updateJobRow(job_id, { status, segments_done, total_segments });
   } else if (type === "segment_done") {
     updateJobRow(job_id, { segments_done, total_segments });
@@ -55,18 +64,17 @@ function handleWsEvent(data) {
 }
 
 function setWsStatus(connected) {
-  const dot = document.getElementById("ws-dot");
-  const label = document.getElementById("ws-label");
-  if (connected) {
-    dot.classList.add("connected");
-    label.textContent = "Connected";
-  } else {
-    dot.classList.remove("connected");
-    label.textContent = "Disconnected";
-  }
+  document.getElementById("ws-dot").classList.toggle("connected", connected);
+  document.getElementById("ws-label").textContent = connected ? "Connected" : "Disconnected";
 }
 
-// ── Job API ────────────────────────────────────────────────────────────────
+// ── Jobs ─────────────────────────────────────────────────────────────────
+
+async function handleSubmit(event) {
+  event.preventDefault();
+  const url = document.getElementById("url-input").value.trim();
+  if (url) await submitJob(url);
+}
 
 async function submitJob(url) {
   const btn = document.getElementById("submit-btn");
@@ -75,27 +83,14 @@ async function submitJob(url) {
   errEl.textContent = "";
 
   try {
-    const createRes = await fetch(`${API_BASE}/jobs`, {
+    const createRes = await apiFetch("/jobs", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
     });
+    appendLog(`Created job ${shortId(createRes.id)} for ${url}`, "success");
 
-    if (!createRes.ok) {
-      const body = await createRes.json().catch(() => ({}));
-      throw new Error(body.detail || `Create failed: ${createRes.status}`);
-    }
-
-    const job = await createRes.json();
-    appendLog(`Created job ${shortId(job.id)} for ${url}`, "success");
-
-    const startRes = await fetch(`${API_BASE}/jobs/${job.id}/start`, { method: "POST" });
-    if (!startRes.ok) {
-      const body = await startRes.json().catch(() => ({}));
-      throw new Error(body.detail || `Start failed: ${startRes.status}`);
-    }
-
-    appendLog(`Started job ${shortId(job.id)}`, "success");
+    await apiFetch(`/jobs/${createRes.id}/start`, { method: "POST" });
+    appendLog(`Started job ${shortId(createRes.id)}`, "success");
     document.getElementById("url-input").value = "";
     await loadJobs();
   } catch (err) {
@@ -108,9 +103,7 @@ async function submitJob(url) {
 
 async function loadJobs() {
   try {
-    const res = await fetch(`${API_BASE}/jobs`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const jobs = await res.json();
+    const jobs = await apiFetch("/jobs");
     renderJobsTable(jobs);
   } catch (err) {
     appendLog(`Failed to load jobs: ${err.message}`, "error");
@@ -119,8 +112,7 @@ async function loadJobs() {
 
 async function pauseJob(id) {
   try {
-    const res = await fetch(`${API_BASE}/jobs/${id}/pause`, { method: "POST" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await apiFetch(`/jobs/${id}/pause`, { method: "POST" });
     appendLog(`Paused job ${shortId(id)}`, "event");
     await loadJobs();
   } catch (err) {
@@ -129,10 +121,9 @@ async function pauseJob(id) {
 }
 
 async function cancelJob(id) {
-  if (!confirm(`Cancel job ${shortId(id)}? This cannot be undone.`)) return;
+  if (!confirm(`Cancel job ${shortId(id)}?`)) return;
   try {
-    const res = await fetch(`${API_BASE}/jobs/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await apiFetch(`/jobs/${id}`, { method: "DELETE" });
     appendLog(`Cancelled job ${shortId(id)}`, "event");
     await loadJobs();
   } catch (err) {
@@ -140,90 +131,69 @@ async function cancelJob(id) {
   }
 }
 
-// ── Rendering ──────────────────────────────────────────────────────────────
-
 function renderJobsTable(jobs) {
   const tbody = document.getElementById("jobs-tbody");
-
-  if (!jobs || jobs.length === 0) {
-    tbody.innerHTML = `<tr id="empty-row"><td colspan="5">No jobs yet. Submit a URL above to get started.</td></tr>`;
+  if (!jobs || !jobs.length) {
+    tbody.innerHTML = `<tr id="empty-row"><td colspan="5" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
     return;
   }
-
-  // Sort newest first
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-
-  tbody.innerHTML = jobs.map(job => buildJobRow(job)).join("");
+  tbody.innerHTML = jobs.map(buildJobRow).join("");
 }
 
 function buildJobRow(job) {
-  const segInfo = job.segments_done != null
-    ? ` <span style="font-size:0.78rem;color:var(--text-muted)">(${job.segments_done}/${job.total_segments ?? "?"})</span>`
-    : "";
-  const isPaused   = job.status === "paused";
-  const isRunning  = job.status === "running" || job.status === "pending";
-  const isDone     = job.status === "done" || job.status === "failed" || job.status === "cancelled";
+  const isPaused  = job.status === "paused";
+  const isRunning = job.status === "running" || job.status === "pending";
+  const isDone    = ["done","failed","cancelled"].includes(job.status);
 
+  const segInfo = job.segments_done != null
+    ? ` <span style="font-size:.78rem;color:var(--text-muted)">(${job.segments_done}/${job.total_segments ?? "?"})</span>`
+    : "";
   const pauseBtn = (isRunning || isPaused)
-    ? `<button class="btn-sm" onclick="pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button>`
+    ? `<button class="btn-sm" onclick="pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
     : "";
   const cancelBtn = !isDone
     ? `<button class="btn-sm danger" onclick="cancelJob('${job.id}')">Cancel</button>`
     : "";
 
   return `
-    <tr id="row-${job.id}">
-      <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
-      <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
-      <td class="col-status">${statusBadge(job.status)}${segInfo}</td>
-      <td class="col-created">${formatDate(job.created_at)}</td>
-      <td class="col-actions">${pauseBtn}${cancelBtn}</td>
-    </tr>`.trim();
+  <tr id="row-${job.id}">
+    <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
+    <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
+    <td class="col-status">${statusBadge(job.status)}${segInfo}</td>
+    <td class="col-created">${formatDate(job.created_at)}</td>
+    <td class="col-actions">${pauseBtn}${cancelBtn}</td>
+  </tr>`.trim();
 }
 
 function updateJobRow(jobId, patch) {
   const row = document.getElementById(`row-${jobId}`);
-  if (!row) {
-    // Row not present yet — reload table
-    loadJobs();
-    return;
-  }
+  if (!row) { loadJobs(); return; }
 
   if (patch.status !== undefined) {
-    const statusCell = row.querySelector(".col-status");
-    if (statusCell) {
-      // Preserve segment info if present
-      const existing = statusCell.querySelector("span");
-      const segSpan = existing ? existing.outerHTML : "";
-      statusCell.innerHTML = statusBadge(patch.status) + segSpan;
+    const sc = row.querySelector(".col-status");
+    if (sc) {
+      const seg = sc.querySelector("span");
+      sc.innerHTML = statusBadge(patch.status) + (seg ? seg.outerHTML : "");
     }
-    // Refresh action buttons based on new status
-    const actionsCell = row.querySelector(".col-actions");
-    if (actionsCell) {
+    const ac = row.querySelector(".col-actions");
+    if (ac) {
       const isPaused  = patch.status === "paused";
       const isRunning = patch.status === "running" || patch.status === "pending";
-      const isDone    = patch.status === "done" || patch.status === "failed" || patch.status === "cancelled";
-      const pauseBtn  = (isRunning || isPaused)
-        ? `<button class="btn-sm" onclick="pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button>`
-        : "";
-      const cancelBtn = !isDone
-        ? `<button class="btn-sm danger" onclick="cancelJob('${jobId}')">Cancel</button>`
-        : "";
-      actionsCell.innerHTML = pauseBtn + cancelBtn;
+      const isDone    = ["done","failed","cancelled"].includes(patch.status);
+      ac.innerHTML =
+        (isRunning || isPaused ? `<button class="btn-sm" onclick="pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
+        (!isDone ? `<button class="btn-sm danger" onclick="cancelJob('${jobId}')">Cancel</button>` : "");
     }
   }
 
   if (patch.segments_done != null) {
-    const statusCell = row.querySelector(".col-status");
-    if (statusCell) {
-      let segSpan = statusCell.querySelector("span");
-      const total = patch.total_segments ?? (segSpan ? segSpan.dataset.total : "?");
-      const html = ` <span style="font-size:0.78rem;color:var(--text-muted)" data-total="${total}">(${patch.segments_done}/${total})</span>`;
-      if (segSpan) {
-        segSpan.outerHTML = html;
-      } else {
-        statusCell.insertAdjacentHTML("beforeend", html);
-      }
+    const sc = row.querySelector(".col-status");
+    if (sc) {
+      const total = patch.total_segments ?? "?";
+      const html = ` <span style="font-size:.78rem;color:var(--text-muted)" data-total="${total}">(${patch.segments_done}/${total})</span>`;
+      const seg = sc.querySelector("span");
+      if (seg) seg.outerHTML = html; else sc.insertAdjacentHTML("beforeend", html);
     }
   }
 }
@@ -232,7 +202,193 @@ function statusBadge(status) {
   return `<span class="badge badge-${status}">${status}</span>`;
 }
 
-// ── Log panel ──────────────────────────────────────────────────────────────
+// ── Proxies ──────────────────────────────────────────────────────────────
+
+async function loadProxies() {
+  try {
+    const proxies = await apiFetch("/proxies");
+    renderProxiesTable(proxies);
+  } catch (err) {
+    appendLog(`Failed to load proxies: ${err.message}`, "error");
+  }
+}
+
+function renderProxiesTable(proxies) {
+  const tbody = document.getElementById("proxies-tbody");
+  if (!proxies || !proxies.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No active proxies.</td></tr>`;
+    return;
+  }
+  proxies.sort((a, b) => b.health - a.health);
+  tbody.innerHTML = proxies.map(buildProxyRow).join("");
+}
+
+function buildProxyRow(p) {
+  const pct = Math.round(p.health * 100);
+  const hColor = p.health > 0.6 ? "#34d399" : p.health > 0.3 ? "#fbbf24" : "#f87171";
+  const source = p.cloud_provider
+    ? `<span class="source-badge source-cloud">${p.cloud_provider}</span>`
+    : `<span class="source-badge source-free">free</span>`;
+
+  return `
+  <tr>
+    <td><code>${escHtml(p.ip)}:${p.port}</code></td>
+    <td>${escHtml(p.proxy_type)}</td>
+    <td class="col-health">
+      <div class="health-bar">
+        <div class="health-track"><div class="health-fill" style="width:${pct}%;background:${hColor}"></div></div>
+        <span class="health-label">${pct}%</span>
+      </div>
+    </td>
+    <td>${source}${p.region ? ` <span style="font-size:.78rem;color:var(--text-muted)">${escHtml(p.region)}</span>` : ""}</td>
+    <td style="font-size:.85rem;color:var(--text-muted)">${p.successes} / ${p.failures}</td>
+    <td><button class="btn-sm danger" onclick="deactivateProxy('${p.id}')">Remove</button></td>
+  </tr>`.trim();
+}
+
+async function handleAddProxy(event) {
+  event.preventDefault();
+  const errEl = document.getElementById("add-proxy-error");
+  errEl.textContent = "";
+  const ip   = document.getElementById("proxy-ip").value.trim();
+  const port = parseInt(document.getElementById("proxy-port").value, 10);
+  const type = document.getElementById("proxy-type").value;
+
+  try {
+    await apiFetch("/proxies", {
+      method: "POST",
+      body: JSON.stringify({ ip, port, proxy_type: type }),
+    });
+    appendLog(`Added proxy ${ip}:${port}`, "success");
+    event.target.reset();
+    await loadProxies();
+  } catch (err) {
+    errEl.textContent = err.message;
+  }
+}
+
+async function handleSpawn(event) {
+  event.preventDefault();
+  const errEl = document.getElementById("spawn-error");
+  errEl.textContent = "";
+  const provider = document.getElementById("spawn-provider").value;
+  const count    = parseInt(document.getElementById("spawn-count").value, 10);
+  const region   = document.getElementById("spawn-region").value.trim();
+
+  try {
+    const proxies = await apiFetch("/proxies/spawn", {
+      method: "POST",
+      body: JSON.stringify({ provider, count, region }),
+    });
+    appendLog(`Spawned ${proxies.length} proxy/proxies via ${provider}`, "success");
+    await loadProxies();
+  } catch (err) {
+    errEl.textContent = err.message;
+  }
+}
+
+async function deactivateProxy(id) {
+  if (!confirm("Remove this proxy from the pool?")) return;
+  try {
+    await apiFetch(`/proxies/${id}`, { method: "DELETE" });
+    appendLog(`Removed proxy ${shortId(id)}`, "event");
+    await loadProxies();
+  } catch (err) {
+    appendLog(`Remove error: ${err.message}`, "error");
+  }
+}
+
+async function loadFreeProxies() {
+  const btn = document.getElementById("load-free-btn");
+  const msg = document.getElementById("free-proxy-msg");
+  btn.disabled = true;
+  msg.className = "field-msg";
+  msg.textContent = "Loading…";
+  try {
+    const res = await apiFetch("/proxies/load-free", { method: "POST" });
+    msg.textContent = `Done — ${res.added} proxy/proxies added.`;
+    appendLog(`Free proxy refresh: +${res.added} added`, "success");
+    await loadProxies();
+  } catch (err) {
+    msg.className = "field-msg error";
+    msg.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────
+
+async function loadSettings() {
+  try {
+    const s = await apiFetch("/settings");
+    applySettingsToForm(s);
+  } catch (err) {
+    appendLog(`Failed to load settings: ${err.message}`, "error");
+  }
+}
+
+function applySettingsToForm(s) {
+  setVal("set-source-pref",    s.proxy_source_preference);
+  setVal("set-strategy",       s.proxy_spawn_strategy);
+  setVal("set-providers",      (s.proxy_auto_spawn_providers || []).join(","));
+  setVal("set-region",         s.proxy_auto_spawn_region ?? "");
+  setVal("set-count",          s.proxy_auto_spawn_count ?? "");
+  setVal("set-min-healthy",    s.proxy_auto_spawn_min_healthy ?? "");
+  setVal("set-soft",           s.proxy_budget_soft_limit ?? "");
+  setVal("set-hard",           s.proxy_budget_hard_limit ?? "");
+  setVal("set-free-url",       s.proxy_free_list_url ?? "");
+  setChecked("set-check-before-add", s.proxy_free_list_check_before_add);
+  setVal("set-hc-interval",   s.proxy_health_check_interval ?? "");
+  setVal("set-max-fail",       s.proxy_max_failures ?? "");
+}
+
+async function handleSaveSettings(event) {
+  event.preventDefault();
+  const btn = document.getElementById("save-settings-btn");
+  const msg = document.getElementById("settings-msg");
+  btn.disabled = true;
+  msg.className = "field-msg";
+  msg.textContent = "";
+
+  const providers = document.getElementById("set-providers").value
+    .split(",").map(s => s.trim()).filter(Boolean);
+
+  const payload = {
+    proxy_source_preference:          getVal("set-source-pref"),
+    proxy_spawn_strategy:             getVal("set-strategy"),
+    proxy_auto_spawn_providers:       providers,
+    proxy_auto_spawn_region:          getVal("set-region") || undefined,
+    proxy_auto_spawn_count:           intOrUndef("set-count"),
+    proxy_auto_spawn_min_healthy:     intOrUndef("set-min-healthy"),
+    proxy_budget_soft_limit:          intOrUndef("set-soft"),
+    proxy_budget_hard_limit:          intOrUndef("set-hard"),
+    proxy_free_list_url:              getVal("set-free-url") || null,
+    proxy_free_list_check_before_add: getChecked("set-check-before-add"),
+    proxy_health_check_interval:      intOrUndef("set-hc-interval"),
+    proxy_max_failures:               intOrUndef("set-max-fail"),
+  };
+
+  // Strip undefined values
+  Object.keys(payload).forEach(k => payload[k] === undefined && delete payload[k]);
+
+  try {
+    const updated = await apiFetch("/settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    applySettingsToForm(updated);
+    msg.textContent = "Settings saved.";
+    setTimeout(() => { msg.textContent = ""; }, 3000);
+  } catch (err) {
+    msg.className = "field-msg error";
+    msg.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ── Log panel ─────────────────────────────────────────────────────────────
 
 function appendLog(msg, cls = "log-line") {
   const panel = document.getElementById("log-panel");
@@ -242,18 +398,35 @@ function appendLog(msg, cls = "log-line") {
   line.textContent = `[${ts}] ${msg}`;
   panel.appendChild(line);
   panel.scrollTop = panel.scrollHeight;
-
-  // Keep log bounded
-  while (panel.children.length > 300) {
-    panel.removeChild(panel.firstChild);
-  }
+  while (panel.children.length > 300) panel.removeChild(panel.firstChild);
 }
 
 function clearLog() {
   document.getElementById("log-panel").innerHTML = "";
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
+// ── API helper ────────────────────────────────────────────────────────────
+
+async function apiFetch(path, opts = {}) {
+  const res = await fetch(`${API}${path}`, {
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 204) return null;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+  return body;
+}
+
+// ── DOM helpers ───────────────────────────────────────────────────────────
+
+function setVal(id, val)        { const el = document.getElementById(id); if (el) el.value = val ?? ""; }
+function getVal(id)             { return document.getElementById(id)?.value ?? ""; }
+function setChecked(id, val)    { const el = document.getElementById(id); if (el) el.checked = !!val; }
+function getChecked(id)         { return document.getElementById(id)?.checked ?? false; }
+function intOrUndef(id)         { const v = getVal(id); return v !== "" ? parseInt(v, 10) : undefined; }
+
+// ── Utilities ─────────────────────────────────────────────────────────────
 
 function shortId(id) {
   if (!id) return "–";
@@ -267,36 +440,19 @@ function truncate(str, max) {
 
 function escHtml(str) {
   return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 
 function formatDate(iso) {
   if (!iso) return "–";
   const d = new Date(iso);
-  if (isNaN(d)) return iso;
-  return d.toLocaleString([], {
-    month: "short", day: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
+  return isNaN(d) ? iso : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-// ── Form handler ───────────────────────────────────────────────────────────
-
-function handleSubmit(event) {
-  event.preventDefault();
-  const url = document.getElementById("url-input").value.trim();
-  if (url) submitJob(url);
-}
-
-// ── Init ───────────────────────────────────────────────────────────────────
+// ── Init ──────────────────────────────────────────────────────────────────
 
 (function init() {
   wsConnect();
   loadJobs();
-
-  // Auto-refresh every 10 seconds
   setInterval(loadJobs, 10_000);
 })();

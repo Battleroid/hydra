@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from hls_hydra.api.deps import get_proxy_manager
@@ -34,6 +34,7 @@ class ProxyResponse(BaseModel):
     is_active: bool
     successes: int
     failures: int
+    spawned_at: datetime | None = None
 
     @classmethod
     def from_orm(cls, p) -> "ProxyResponse":
@@ -42,23 +43,43 @@ class ProxyResponse(BaseModel):
             health=p.health, cloud_provider=p.cloud_provider,
             region=p.region, is_active=p.is_active,
             successes=p.successes, failures=p.failures,
+            spawned_at=getattr(p, "spawned_at", None),
         )
 
 
 @router.get("", response_model=list[ProxyResponse])
 async def list_proxies(mgr=Depends(get_proxy_manager)):
     from hls_hydra.api.deps import _session_factory
+    from hls_hydra.db.repositories.proxy_repo import ProxyRepo
     async with _session_factory() as session:
-        from hls_hydra.db.repositories.proxy_repo import ProxyRepo
         repo = ProxyRepo(session)
         proxies = await repo.get_all_active()
     return [ProxyResponse.from_orm(p) for p in proxies]
+
+
+@router.get("/{proxy_id}", response_model=ProxyResponse)
+async def get_proxy(proxy_id: uuid.UUID, mgr=Depends(get_proxy_manager)):
+    proxy = await mgr.get(proxy_id)
+    if proxy is None:
+        raise HTTPException(status_code=404, detail="Proxy not found")
+    return ProxyResponse.from_orm(proxy)
 
 
 @router.post("", response_model=ProxyResponse, status_code=201)
 async def add_proxy(body: AddProxyRequest, mgr=Depends(get_proxy_manager)):
     proxy = await mgr.add_proxy(ip=body.ip, port=body.port, proxy_type=body.proxy_type)
     return ProxyResponse.from_orm(proxy)
+
+
+@router.delete("/{proxy_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deactivate_proxy(proxy_id: uuid.UUID, mgr=Depends(get_proxy_manager)):
+    proxy = await mgr.get(proxy_id)
+    if proxy is None:
+        raise HTTPException(status_code=404, detail="Proxy not found")
+    from hls_hydra.api.deps import _session_factory
+    from hls_hydra.db.repositories.proxy_repo import ProxyRepo
+    async with _session_factory() as session:
+        await ProxyRepo(session).deactivate(proxy_id)
 
 
 @router.post("/spawn", response_model=list[ProxyResponse], status_code=201)
@@ -70,3 +91,19 @@ async def spawn_proxies(body: SpawnProxiesRequest, mgr=Depends(get_proxy_manager
         return [ProxyResponse.from_orm(p) for p in proxies]
     except (ValueError, RuntimeError) as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/load-free", status_code=200)
+async def load_free_proxies(mgr=Depends(get_proxy_manager)):
+    """Trigger an immediate refresh of the configured free proxy list."""
+    if mgr is None:
+        raise HTTPException(status_code=503, detail="Proxy manager not initialised")
+    settings = mgr._settings
+    if not settings.proxy_free_list_url and not settings.proxy_free_list_file:
+        raise HTTPException(
+            status_code=400,
+            detail="No free proxy list configured "
+                   "(set PROXY_FREE_LIST_URL or PROXY_FREE_LIST_FILE)",
+        )
+    added = await mgr.load_free_proxies_now()
+    return {"added": added}

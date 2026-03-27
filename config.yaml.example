@@ -1,0 +1,93 @@
+# HLS Hydra — configuration file
+#
+# Copy to config.yaml and edit as needed.
+# Environment variables and .env always take priority over this file.
+# Point to a custom path with: HYDRA_CONFIG=/path/to/config.yaml
+#
+# All fields are optional; built-in defaults are shown.
+
+database_url: sqlite+aiosqlite:///./data/hydra.db
+
+# ── Download ───────────────────────────────────────────────────────────────
+
+download:
+  max_concurrent_segments: 8
+  segment_timeout_seconds: 30
+  max_retries_per_segment: 5
+  output_dir: ./data/jobs
+
+# ── Proxy pool ─────────────────────────────────────────────────────────────
+
+proxy:
+  # How often (seconds) to health-check active proxies
+  health_check_interval: 60
+  # Deactivate a proxy after this many consecutive failures
+  max_failures: 3
+
+  # When both free and cloud providers are configured, which to prefer:
+  #   free_first  — use free proxies first; cloud only when free runs out
+  #   cloud_first — use cloud first; free proxies as fallback if budget exhausted
+  #   balanced    — run free refresh and cloud spawn concurrently
+  source_preference: free_first
+
+  # Which algorithm to pick the cloud provider when multiple are configured:
+  #   round_robin | least_used | random | priority
+  spawn_strategy: round_robin
+
+  auto_spawn:
+    # List of cloud providers to enable (digitalocean, aws, gcp, flyio)
+    providers: []
+    region: us-east-1
+    # How many proxies to spawn per trigger
+    count: 2
+    # Trigger spawning when healthy pool drops below this number
+    min_healthy: 1
+    # Also trigger if >40% of download segments fail
+    failure_threshold: 0.4
+    # Destroy spawned proxies when the job finishes
+    teardown: true
+
+  budget:
+    # Log a warning when this many cloud proxies are active (0 = unlimited)
+    soft_limit: 10
+    # Never exceed this many active cloud proxies (0 = unlimited)
+    hard_limit: 20
+
+  free_list:
+    # HTTP(S) URL or local file path; one ip:port per line
+    url: ""
+    file: ""
+    # Health-check each entry before adding to the pool
+    check_before_add: true
+
+# ── Cloud provider credentials ─────────────────────────────────────────────
+
+cloud:
+  digitalocean:
+    api_token: ""          # or set DO_API_TOKEN env var
+
+  aws:
+    access_key_id: ""      # or AWS_ACCESS_KEY_ID
+    secret_access_key: ""  # or AWS_SECRET_ACCESS_KEY
+    region: us-east-1
+
+  gcp:
+    project_id: ""         # or GCP_PROJECT_ID
+
+  flyio:
+    api_token: ""          # or FLYIO_API_TOKEN
+    app_name: ""           # or FLYIO_APP_NAME
+
+# ── API server ─────────────────────────────────────────────────────────────
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins:
+    - "*"
+
+# ── Plugins ────────────────────────────────────────────────────────────────
+
+plugins:
+  # Directory to scan for custom site plugins (optional)
+  dir: ""

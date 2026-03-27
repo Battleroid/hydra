@@ -5,209 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HLS Hydra</title>
   <link rel="stylesheet" href="style.css" />
-  <style>
-    /* Inline base reset and layout */
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-    }
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 1rem 2rem;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-    }
-
-    header h1 {
-      font-size: 1.4rem;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      color: var(--accent);
-    }
-
-    #ws-status {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.8rem;
-      color: var(--text-muted);
-    }
-
-    #ws-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--color-failed);
-      transition: background 0.3s;
-    }
-
-    #ws-dot.connected { background: var(--color-done); }
-
-    main {
-      max-width: 1100px;
-      margin: 2rem auto;
-      padding: 0 1.5rem;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 1.5rem;
-      margin-bottom: 1.5rem;
-    }
-
-    .card h2 {
-      font-size: 1rem;
-      font-weight: 600;
-      margin-bottom: 1rem;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-
-    /* Submit form */
-    #submit-form {
-      display: flex;
-      gap: 0.75rem;
-    }
-
-    #url-input {
-      flex: 1;
-      padding: 0.6rem 0.9rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--text);
-      font-size: 0.95rem;
-      outline: none;
-      transition: border-color 0.2s;
-    }
-
-    #url-input:focus { border-color: var(--accent); }
-    #url-input::placeholder { color: var(--text-muted); }
-
-    #submit-btn {
-      padding: 0.6rem 1.4rem;
-      background: var(--accent);
-      border: none;
-      border-radius: 6px;
-      color: #fff;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: opacity 0.2s;
-    }
-
-    #submit-btn:hover { opacity: 0.85; }
-    #submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    #form-error {
-      margin-top: 0.5rem;
-      font-size: 0.85rem;
-      color: var(--color-failed);
-      min-height: 1.1em;
-    }
-
-    /* Jobs table */
-    .table-wrap { overflow-x: auto; }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.9rem;
-    }
-
-    thead tr {
-      border-bottom: 1px solid var(--border);
-    }
-
-    th {
-      text-align: left;
-      padding: 0.6rem 0.75rem;
-      color: var(--text-muted);
-      font-weight: 600;
-      font-size: 0.8rem;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-    }
-
-    td {
-      padding: 0.65rem 0.75rem;
-      border-bottom: 1px solid var(--border-subtle);
-      vertical-align: middle;
-    }
-
-    tbody tr:last-child td { border-bottom: none; }
-    tbody tr:hover { background: var(--row-hover); }
-
-    .col-id   { width: 9rem; font-family: monospace; font-size: 0.82rem; color: var(--text-muted); }
-    .col-url  { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .col-status { width: 7rem; }
-    .col-created { width: 10rem; font-size: 0.85rem; color: var(--text-muted); }
-    .col-actions { width: 10rem; }
-
-    .btn-sm {
-      padding: 0.28rem 0.7rem;
-      border-radius: 5px;
-      border: 1px solid var(--border);
-      background: transparent;
-      color: var(--text);
-      font-size: 0.8rem;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-      margin-right: 0.3rem;
-    }
-
-    .btn-sm:hover { background: var(--surface-hover); border-color: var(--accent); }
-    .btn-sm.danger:hover { background: rgba(239,68,68,0.15); border-color: var(--color-failed); color: var(--color-failed); }
-
-    #empty-row td { text-align: center; color: var(--text-muted); padding: 2rem; }
-
-    /* Log panel */
-    #log-panel {
-      font-family: "SF Mono", "Fira Code", "Consolas", monospace;
-      font-size: 0.82rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 0.75rem 1rem;
-      height: 180px;
-      overflow-y: auto;
-      line-height: 1.6;
-    }
-
-    #log-panel .log-line { color: var(--text-muted); }
-    #log-panel .log-line.event { color: var(--text); }
-    #log-panel .log-line.error { color: var(--color-failed); }
-    #log-panel .log-line.success { color: var(--color-done); }
-
-    .log-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 0.75rem;
-    }
-
-    #clear-log-btn {
-      font-size: 0.75rem;
-      padding: 0.2rem 0.6rem;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background: transparent;
-      color: var(--text-muted);
-      cursor: pointer;
-    }
-
-    #clear-log-btn:hover { color: var(--text); border-color: var(--text-muted); }
-  </style>
 </head>
 <body>
 
@@ -219,54 +16,324 @@
     </div>
   </header>
 
+  <nav class="tab-bar">
+    <button class="tab-btn active" data-tab="jobs">Jobs</button>
+    <button class="tab-btn" data-tab="proxies">Proxy Pool</button>
+    <button class="tab-btn" data-tab="settings">Settings</button>
+  </nav>
+
   <main>
 
-    <!-- Submit job -->
-    <div class="card">
-      <h2>New Rip</h2>
-      <form id="submit-form" onsubmit="handleSubmit(event)">
-        <input
-          id="url-input"
-          type="url"
-          placeholder="https://example.com/stream or https://cdn.example.com/playlist.m3u8"
-          required
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <button id="submit-btn" type="submit">Rip</button>
-      </form>
-      <div id="form-error"></div>
-    </div>
+    <!-- ═══════════════════════════════ JOBS TAB ═════════════════════════ -->
+    <div id="tab-jobs" class="tab-panel active">
 
-    <!-- Jobs table -->
-    <div class="card">
-      <h2>Jobs</h2>
-      <div class="table-wrap">
-        <table id="jobs-table">
-          <thead>
-            <tr>
-              <th class="col-id">ID</th>
-              <th class="col-url">URL</th>
-              <th class="col-status">Status</th>
-              <th class="col-created">Created</th>
-              <th class="col-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="jobs-tbody">
-            <tr id="empty-row"><td colspan="5">No jobs yet. Submit a URL above to get started.</td></tr>
-          </tbody>
-        </table>
+      <div class="card">
+        <h2>New Rip</h2>
+        <form id="submit-form" onsubmit="handleSubmit(event)">
+          <input
+            id="url-input"
+            type="url"
+            placeholder="https://example.com/video — paste a page URL, not a stream URL"
+            required
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="submit-btn" type="submit">Rip</button>
+        </form>
+        <div id="form-error" class="field-error"></div>
       </div>
-    </div>
 
-    <!-- Live log -->
-    <div class="card">
-      <div class="log-header">
-        <h2 style="margin-bottom:0">Live Events</h2>
-        <button id="clear-log-btn" onclick="clearLog()">Clear</button>
+      <div class="card">
+        <div class="card-header">
+          <h2>Jobs</h2>
+          <button class="btn-sm" onclick="loadJobs()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table id="jobs-table">
+            <thead>
+              <tr>
+                <th class="col-id">ID</th>
+                <th class="col-url">URL</th>
+                <th class="col-status">Status</th>
+                <th class="col-created">Created</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="jobs-tbody">
+              <tr id="empty-row"><td colspan="5" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-      <div id="log-panel"></div>
-    </div>
+
+      <div class="card">
+        <div class="log-header">
+          <h2>Live Events</h2>
+          <button class="btn-sm" onclick="clearLog()">Clear</button>
+        </div>
+        <div id="log-panel"></div>
+      </div>
+
+    </div><!-- /tab-jobs -->
+
+    <!-- ══════════════════════════════ PROXIES TAB ════════════════════════ -->
+    <div id="tab-proxies" class="tab-panel">
+
+      <div class="proxy-controls">
+
+        <!-- Add manual proxy -->
+        <div class="card flex-1">
+          <h2>Add Proxy</h2>
+          <form id="add-proxy-form" onsubmit="handleAddProxy(event)">
+            <div class="form-row">
+              <div class="field">
+                <label>IP Address</label>
+                <input id="proxy-ip" type="text" placeholder="1.2.3.4" required />
+              </div>
+              <div class="field field-sm">
+                <label>Port</label>
+                <input id="proxy-port" type="number" placeholder="8080" min="1" max="65535" required />
+              </div>
+              <div class="field field-sm">
+                <label>Type</label>
+                <select id="proxy-type">
+                  <option value="http">HTTP</option>
+                  <option value="socks5">SOCKS5</option>
+                </select>
+              </div>
+              <div class="field field-btn">
+                <label>&nbsp;</label>
+                <button type="submit" class="btn-primary">Add</button>
+              </div>
+            </div>
+          </form>
+          <div id="add-proxy-error" class="field-error"></div>
+        </div>
+
+        <!-- Spawn cloud proxy -->
+        <div class="card flex-1">
+          <h2>Spawn Cloud Proxy</h2>
+          <form id="spawn-form" onsubmit="handleSpawn(event)">
+            <div class="form-row">
+              <div class="field">
+                <label>Provider</label>
+                <select id="spawn-provider">
+                  <option value="digitalocean">DigitalOcean</option>
+                  <option value="aws">AWS</option>
+                  <option value="gcp">GCP</option>
+                  <option value="flyio">Fly.io</option>
+                </select>
+              </div>
+              <div class="field field-sm">
+                <label>Count</label>
+                <input id="spawn-count" type="number" value="1" min="1" max="10" />
+              </div>
+              <div class="field">
+                <label>Region</label>
+                <input id="spawn-region" type="text" value="us-east-1" />
+              </div>
+              <div class="field field-btn">
+                <label>&nbsp;</label>
+                <button type="submit" class="btn-primary">Spawn</button>
+              </div>
+            </div>
+          </form>
+          <div id="spawn-error" class="field-error"></div>
+        </div>
+
+      </div><!-- /proxy-controls -->
+
+      <!-- Free proxy list -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Free Proxy List</h2>
+          <button class="btn-sm" id="load-free-btn" onclick="loadFreeProxies()">Load Free Proxies</button>
+        </div>
+        <p class="hint">
+          Triggers an immediate refresh of the configured free proxy source
+          (<code>PROXY_FREE_LIST_URL</code> / <code>PROXY_FREE_LIST_FILE</code>).
+          Health-checking is applied if <code>PROXY_FREE_LIST_CHECK_BEFORE_ADD=true</code>.
+        </p>
+        <div id="free-proxy-msg" class="field-msg"></div>
+      </div>
+
+      <!-- Proxy list -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Active Proxies</h2>
+          <button class="btn-sm" onclick="loadProxies()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table id="proxies-table">
+            <thead>
+              <tr>
+                <th>Address</th>
+                <th>Type</th>
+                <th class="col-health">Health</th>
+                <th>Source</th>
+                <th>Succ / Fail</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="proxies-tbody">
+              <tr><td colspan="6" class="empty-cell">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- /tab-proxies -->
+
+    <!-- ═════════════════════════════ SETTINGS TAB ════════════════════════ -->
+    <div id="tab-settings" class="tab-panel">
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Proxy Settings</h2>
+          <span class="hint">Changes apply immediately — no restart required.</span>
+        </div>
+
+        <form id="settings-form" onsubmit="handleSaveSettings(event)">
+
+          <fieldset class="settings-group">
+            <legend>Source &amp; Strategy</legend>
+
+            <div class="form-row wrap">
+              <div class="field">
+                <label for="set-source-pref">Source Preference</label>
+                <select id="set-source-pref" name="proxy_source_preference">
+                  <option value="free_first">free_first — use free proxies first; cloud only when free runs out</option>
+                  <option value="cloud_first">cloud_first — use cloud first; free only when budget exhausted</option>
+                  <option value="balanced">balanced — run free refresh and cloud spawn concurrently</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="set-strategy">Spawn Strategy</label>
+                <select id="set-strategy" name="proxy_spawn_strategy">
+                  <option value="round_robin">round_robin — cycle through providers in order</option>
+                  <option value="least_used">least_used — always pick the provider with fewest proxies</option>
+                  <option value="random">random — pick a provider at random</option>
+                  <option value="priority">priority — use providers in order until each hits its cap</option>
+                </select>
+              </div>
+            </div>
+
+          </fieldset>
+
+          <fieldset class="settings-group">
+            <legend>Auto-spawn</legend>
+
+            <div class="form-row wrap">
+              <div class="field">
+                <label for="set-providers">Providers <span class="hint">(comma-separated)</span></label>
+                <input id="set-providers" name="proxy_auto_spawn_providers" type="text"
+                       placeholder="digitalocean,aws" />
+              </div>
+              <div class="field field-sm">
+                <label for="set-region">Region</label>
+                <input id="set-region" name="proxy_auto_spawn_region" type="text" />
+              </div>
+              <div class="field field-xs">
+                <label for="set-count">Count per trigger</label>
+                <input id="set-count" name="proxy_auto_spawn_count" type="number" min="1" max="20" />
+              </div>
+              <div class="field field-xs">
+                <label for="set-min-healthy">Min healthy</label>
+                <input id="set-min-healthy" name="proxy_auto_spawn_min_healthy" type="number" min="0" />
+              </div>
+            </div>
+
+          </fieldset>
+
+          <fieldset class="settings-group">
+            <legend>Budget <span class="hint">(cloud proxies only; 0 = unlimited)</span></legend>
+
+            <div class="form-row wrap">
+              <div class="field field-sm">
+                <label for="set-soft">Soft limit <span class="hint">(warn)</span></label>
+                <input id="set-soft" name="proxy_budget_soft_limit" type="number" min="0" />
+              </div>
+              <div class="field field-sm">
+                <label for="set-hard">Hard limit <span class="hint">(block)</span></label>
+                <input id="set-hard" name="proxy_budget_hard_limit" type="number" min="0" />
+              </div>
+            </div>
+
+          </fieldset>
+
+          <fieldset class="settings-group">
+            <legend>Free Proxy List</legend>
+
+            <div class="form-row wrap">
+              <div class="field flex-2">
+                <label for="set-free-url">Source URL</label>
+                <input id="set-free-url" name="proxy_free_list_url" type="url"
+                       placeholder="https://…/proxies.txt" />
+              </div>
+              <div class="field align-end">
+                <label class="checkbox-label">
+                  <input id="set-check-before-add" name="proxy_free_list_check_before_add"
+                         type="checkbox" />
+                  Health-check before adding
+                </label>
+              </div>
+            </div>
+
+          </fieldset>
+
+          <fieldset class="settings-group">
+            <legend>Health Checks</legend>
+
+            <div class="form-row wrap">
+              <div class="field field-sm">
+                <label for="set-hc-interval">Check interval (s)</label>
+                <input id="set-hc-interval" name="proxy_health_check_interval"
+                       type="number" min="10" />
+              </div>
+              <div class="field field-sm">
+                <label for="set-max-fail">Max failures before deactivation</label>
+                <input id="set-max-fail" name="proxy_max_failures" type="number" min="1" />
+              </div>
+            </div>
+
+          </fieldset>
+
+          <div class="form-actions">
+            <button type="submit" class="btn-primary" id="save-settings-btn">Save Changes</button>
+            <span id="settings-msg" class="field-msg"></span>
+          </div>
+
+        </form>
+      </div>
+
+      <!-- API Quick Reference -->
+      <div class="card">
+        <h2>API Quick Reference</h2>
+        <div class="api-table-wrap">
+          <table class="api-table">
+            <thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs</code></td><td>Submit a job (body: <code>{"url":"…"}</code>)</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/start</code></td><td>Start a queued job</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs</code></td><td>List all jobs</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Get a single job</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/pause</code></td><td>Pause / resume a job</td></tr>
+              <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Cancel a job</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/proxies</code></td><td>List active proxies</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies</code></td><td>Add a manual proxy</td></tr>
+              <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/proxies/{id}</code></td><td>Deactivate a proxy</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/spawn</code></td><td>Spawn cloud proxies</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/load-free</code></td><td>Reload free proxy list</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/settings</code></td><td>Get current proxy settings</td></tr>
+              <tr><td><span class="method patch">PATCH</span></td><td><code>/api/v1/settings</code></td><td>Update proxy settings at runtime</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/system/health</code></td><td>Health check</td></tr>
+              <tr><td><span class="method ws">WS</span></td><td><code>/ws/events</code></td><td>Real-time job/segment events</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- /tab-settings -->
 
   </main>
 

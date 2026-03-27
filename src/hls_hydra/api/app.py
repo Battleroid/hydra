@@ -7,7 +7,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from hls_hydra.api import deps
 from hls_hydra.api.middleware import add_middleware
-from hls_hydra.api.routers import jobs, proxies, segments, system
+from hls_hydra.api.routers import jobs, proxies, segments, settings, system
 from hls_hydra.api.ws.manager import ws_manager
 from hls_hydra.config import get_settings
 from hls_hydra.db.engine import make_engine, make_session_factory
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs.router, prefix="/api/v1")
     app.include_router(segments.router, prefix="/api/v1")
     app.include_router(proxies.router, prefix="/api/v1")
+    app.include_router(settings.router, prefix="/api/v1")
     app.include_router(system.router, prefix="/api/v1")
 
     # WebSocket endpoint
