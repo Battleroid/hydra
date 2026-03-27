@@ -21,9 +21,10 @@ class JobManager:
     Holds a registry of running JobRunner tasks.
     """
 
-    def __init__(self, session_factory, ws_broadcast=None):
+    def __init__(self, session_factory, ws_broadcast=None, proxy_manager=None):
         self._session_factory = session_factory
         self._ws_broadcast = ws_broadcast  # optional async callable
+        self._proxy_manager = proxy_manager  # optional; enables auto-spawn
         self._running: dict[uuid.UUID, asyncio.Task] = {}
 
     async def create_job(self, url: str, config: dict | None = None) -> Job:
@@ -76,6 +77,7 @@ class JobManager:
             job_id=job_id,
             session_factory=self._session_factory,
             ws_broadcast=self._ws_broadcast,
+            proxy_manager=self._proxy_manager,
         )
         task = asyncio.create_task(runner.run(), name=f"job-{job_id}")
         self._running[job_id] = task

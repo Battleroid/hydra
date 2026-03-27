@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     proxy_health_check_interval: int = 60
     proxy_max_failures: int = 3
 
+    # Automatic proxy spawning
+    # Set proxy_auto_spawn_provider to enable (e.g. "digitalocean", "aws", "gcp", "flyio")
+    proxy_auto_spawn_provider: str | None = None
+    proxy_auto_spawn_region: str = "us-east-1"
+    proxy_auto_spawn_count: int = 2          # how many to spawn per trigger
+    proxy_auto_spawn_min_healthy: int = 1    # spawn if healthy pool drops below this
+    proxy_auto_spawn_failure_threshold: float = 0.4  # spawn more if segment failure rate exceeds this
+    proxy_auto_teardown: bool = True         # destroy auto-spawned proxies when job finishes
+
     # Cloud provider credentials (optional)
     do_api_token: SecretStr | None = None
     aws_access_key_id: SecretStr | None = None

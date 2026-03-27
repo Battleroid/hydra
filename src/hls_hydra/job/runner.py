@@ -26,13 +26,15 @@ logger = logging.getLogger(__name__)
 class JobRunner:
     """
     Orchestrates the full lifecycle of a single job:
-    extract → parse → download → assemble
+    extract → parse → download (with auto-proxy) → assemble
     """
 
-    def __init__(self, job_id: uuid.UUID, session_factory, ws_broadcast=None):
+    def __init__(self, job_id: uuid.UUID, session_factory,
+                 ws_broadcast=None, proxy_manager=None):
         self.job_id = job_id
         self._session_factory = session_factory
         self._ws_broadcast = ws_broadcast
+        self._proxy_manager = proxy_manager  # optional; enables auto-spawn
         self._settings = get_settings()
 
     async def run(self) -> None:
@@ -40,7 +42,6 @@ class JobRunner:
             job_repo = JobRepo(session)
             seg_repo = SegmentRepo(session)
             log_repo = LogRepo(session)
-            proxy_repo = ProxyRepo(session)
 
             job = await job_repo.get(self.job_id)
             if job is None:
@@ -49,11 +50,15 @@ class JobRunner:
 
             await job_repo.update_status(self.job_id, JobStatus.RUNNING.value)
             await session.commit()
-            await self._broadcast({"type": "job_status", "job_id": str(self.job_id), "status": "running"})
+            await self._broadcast({
+                "type": "job_status", "job_id": str(self.job_id), "status": "running"
+            })
 
             try:
                 # Step 1: Extract stream
-                await log_repo.add_job_log(self.job_id, "INFO", f"Starting extraction for {job.url}")
+                await log_repo.add_job_log(
+                    self.job_id, "INFO", f"Starting extraction for {job.url}"
+                )
                 await session.commit()
 
                 pipeline = ExtractionPipeline(
@@ -69,7 +74,8 @@ class JobRunner:
                 await session.commit()
                 await log_repo.add_job_log(
                     self.job_id, "INFO",
-                    f"Stream found via layer {result.layer_used} ({result.extractor_name}): {result.stream_url}"
+                    f"Stream found via layer {result.layer_used} "
+                    f"({result.extractor_name}): {result.stream_url}"
                 )
                 await session.commit()
 
@@ -85,13 +91,13 @@ class JobRunner:
                 await session.commit()
 
                 # Check for already-done segments (resume)
-                output_dir = self._settings.output_dir
                 already_done = await seg_repo.mark_done_if_file_exists(
-                    self.job_id, output_dir
+                    self.job_id, self._settings.output_dir
                 )
                 if already_done:
                     await log_repo.add_job_log(
-                        self.job_id, "INFO", f"Resuming: {already_done} segments already downloaded"
+                        self.job_id, "INFO",
+                        f"Resuming: {already_done} segments already downloaded"
                     )
                 await session.commit()
 
@@ -121,7 +127,7 @@ class JobRunner:
                 })
                 return
 
-        # Step 5: Download (outside the session context to avoid long-held connections)
+        # Step 5: Download (outside the session context)
         try:
             await self._download(pending, total, result.headers)
         except asyncio.CancelledError:
@@ -137,10 +143,7 @@ class JobRunner:
 
         # Step 6: Assemble
         try:
-            output_path = await assemble(
-                str(self.job_id),
-                self._settings.output_dir,
-            )
+            output_path = await assemble(str(self.job_id), self._settings.output_dir)
             async with self._session_factory() as session:
                 await JobRepo(session).set_output(self.job_id, str(output_path))
                 await JobRepo(session).update_status(self.job_id, JobStatus.DONE.value)
@@ -165,30 +168,127 @@ class JobRunner:
     async def _parse_segments(self, result) -> list:
         if result.stream_format == StreamFormat.HLS or result.stream_url.endswith(".m3u8"):
             return await m3u8_parser.fetch_and_parse(
-                result.stream_url,
-                headers=result.headers,
-                cookies=result.cookies,
+                result.stream_url, headers=result.headers, cookies=result.cookies,
             )
         elif result.stream_format == StreamFormat.DASH or result.stream_url.endswith(".mpd"):
-            return await mpd_parser.fetch_and_parse(result.stream_url, headers=result.headers)
+            return await mpd_parser.fetch_and_parse(
+                result.stream_url, headers=result.headers
+            )
         else:
-            # Single direct URL (e.g. MP4)
             from hls_hydra.extractor.models import SegmentInfo
             return [SegmentInfo(index=0, url=result.stream_url, duration=0.0)]
 
     async def _download(self, pending_segments, total_segments: int, headers: dict) -> None:
         settings = self._settings
+        auto_spawned_ids: list[uuid.UUID] = []
 
+        # --- Auto-spawn: ensure pool has proxies before starting ---
+        if self._proxy_manager:
+            spawned = await self._proxy_manager.auto_spawn_if_needed(
+                reason="pre-download pool check"
+            )
+            auto_spawned_ids.extend(p.id for p in spawned)
+            if spawned:
+                await self._log(
+                    f"Auto-spawned {len(spawned)} proxy/proxies before download"
+                )
+
+        try:
+            proxy_urls = await self._get_proxy_urls()
+            tracker = ProgressTracker(str(self.job_id), total_segments)
+            tracker.on_update(self._make_progress_callback(tracker))
+
+            async with self._session_factory() as session:
+                seg_repo = SegmentRepo(session)
+                pool = DownloadPool(
+                    job_id=self.job_id,
+                    concurrency=settings.max_concurrent_segments,
+                    headers=headers,
+                    proxy_urls=proxy_urls,
+                    timeout=settings.segment_timeout_seconds,
+                    max_retries=settings.max_retries_per_segment,
+                    output_dir=settings.output_dir,
+                    segment_repo=seg_repo,
+                    tracker=tracker,
+                )
+                done, failed = await pool.run(pending_segments)
+                await session.commit()
+
+            logger.info(
+                "Job %s first pass: %d done, %d failed out of %d",
+                self.job_id, done, failed, len(pending_segments),
+            )
+
+            # --- Auto-spawn: scale up if failure rate is high (rate limiting) ---
+            if (self._proxy_manager and failed > 0 and len(pending_segments) > 0):
+                failure_rate = failed / len(pending_segments)
+                if failure_rate >= settings.proxy_auto_spawn_failure_threshold:
+                    logger.info(
+                        "Failure rate %.0f%% exceeds threshold %.0f%% — spawning more proxies",
+                        failure_rate * 100,
+                        settings.proxy_auto_spawn_failure_threshold * 100,
+                    )
+                    await self._log(
+                        f"High failure rate ({failure_rate:.0%}) detected — "
+                        "auto-spawning additional proxies and retrying"
+                    )
+                    extra = await self._proxy_manager.auto_spawn_if_needed(
+                        reason=f"failure rate {failure_rate:.0%}"
+                    )
+                    auto_spawned_ids.extend(p.id for p in extra)
+
+                    # Retry the failed segments with the fresh proxy pool
+                    if extra:
+                        async with self._session_factory() as session:
+                            seg_repo = SegmentRepo(session)
+                            # reset_stale covers the ones still marked 'downloading';
+                            # failed ones need explicit reset
+                            failed_segs = [
+                                s for s in await seg_repo.get_all(self.job_id)
+                                if s.state == "failed"
+                            ]
+                            for seg in failed_segs:
+                                await seg_repo.update_state(seg.id, "pending")
+                            await session.commit()
+
+                        retry_pending = failed_segs
+                        if retry_pending:
+                            retry_urls = await self._get_proxy_urls()
+                            tracker2 = ProgressTracker(str(self.job_id), total_segments)
+                            tracker2.on_update(self._make_progress_callback(tracker2))
+                            async with self._session_factory() as session:
+                                seg_repo = SegmentRepo(session)
+                                pool2 = DownloadPool(
+                                    job_id=self.job_id,
+                                    concurrency=settings.max_concurrent_segments,
+                                    headers=headers,
+                                    proxy_urls=retry_urls,
+                                    timeout=settings.segment_timeout_seconds,
+                                    max_retries=settings.max_retries_per_segment,
+                                    output_dir=settings.output_dir,
+                                    segment_repo=seg_repo,
+                                    tracker=tracker2,
+                                )
+                                done2, failed2 = await pool2.run(retry_pending)
+                                await session.commit()
+                            logger.info(
+                                "Job %s retry pass: %d done, %d still failed",
+                                self.job_id, done2, failed2,
+                            )
+
+        finally:
+            # --- Auto-teardown: destroy proxies spawned for this job ---
+            if self._proxy_manager and auto_spawned_ids:
+                await self._proxy_manager.teardown_auto_spawned(auto_spawned_ids)
+
+    async def _get_proxy_urls(self) -> list[str]:
         async with self._session_factory() as session:
-            proxy_repo = ProxyRepo(session)
-            seg_repo = SegmentRepo(session)
-            proxies = await proxy_repo.get_all_active()
-            proxy_urls = [
-                f"http://{p.ip}:{p.port}" for p in proxies if p.health > 0.3
-            ]
+            proxies = await ProxyRepo(session).get_all_active()
+        return [
+            f"http://{p.ip}:{p.port}" for p in proxies if p.health > 0.3
+        ]
 
-        tracker = ProgressTracker(str(self.job_id), total_segments)
-
+    def _make_progress_callback(self, tracker: ProgressTracker):
         async def on_progress(prog):
             await self._broadcast({
                 "type": "segment_done" if prog.state == "done" else "segment_failed",
@@ -201,26 +301,15 @@ class JobRunner:
                     "error": prog.error,
                 }
             })
+        return on_progress
 
-        tracker.on_update(on_progress)
-
-        async with self._session_factory() as session:
-            seg_repo = SegmentRepo(session)
-            pool = DownloadPool(
-                job_id=self.job_id,
-                concurrency=settings.max_concurrent_segments,
-                headers=headers,
-                proxy_urls=proxy_urls,
-                timeout=settings.segment_timeout_seconds,
-                max_retries=settings.max_retries_per_segment,
-                output_dir=settings.output_dir,
-                segment_repo=seg_repo,
-                tracker=tracker,
-            )
-            done, failed = await pool.run(pending_segments)
-            await session.commit()
-
-        logger.info("Job %s download: %d done, %d failed", self.job_id, done, failed)
+    async def _log(self, msg: str, level: str = "INFO") -> None:
+        try:
+            async with self._session_factory() as session:
+                await LogRepo(session).add_job_log(self.job_id, level, msg)
+                await session.commit()
+        except Exception:
+            pass
 
     async def _broadcast(self, event: dict) -> None:
         if self._ws_broadcast:

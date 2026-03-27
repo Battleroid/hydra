@@ -60,15 +60,16 @@ def create_app() -> FastAPI:
         session_factory = make_session_factory(engine)
         deps.set_session_factory(session_factory)
 
+        proxy_mgr = ProxyManager(session_factory=session_factory)
+        deps.set_proxy_manager(proxy_mgr)
+
         job_mgr = JobManager(
             session_factory=session_factory,
             ws_broadcast=ws_manager.broadcast,
+            proxy_manager=proxy_mgr,
         )
         await job_mgr.on_startup()
         deps.set_job_manager(job_mgr)
-
-        proxy_mgr = ProxyManager(session_factory=session_factory)
-        deps.set_proxy_manager(proxy_mgr)
 
         # Start background health check scheduler
         scheduler = HydraScheduler()
