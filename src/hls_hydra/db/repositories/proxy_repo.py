@@ -117,3 +117,11 @@ class ProxyRepo:
             )
         )
         return list(result.scalars().all())
+
+    async def get(self, proxy_id: uuid.UUID) -> Proxy | None:
+        """Fetch a single proxy by ID."""
+        return await self._session.get(Proxy, proxy_id)
+
+
+# Alias for use in proxy.manager / proxy.lease modules
+ProxyRepository = ProxyRepo
