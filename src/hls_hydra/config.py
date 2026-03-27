@@ -145,6 +145,7 @@ class Settings(BaseSettings):
     segment_timeout_seconds: int = 30
     max_retries_per_segment: int = 5
     output_dir: Path = Path("./data/jobs")
+    previews_dir: Path = Path("./data/previews")
 
     # Proxy settings
     proxy_health_check_interval: int = 60

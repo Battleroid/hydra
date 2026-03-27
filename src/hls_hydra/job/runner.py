@@ -25,6 +25,48 @@ from hls_hydra.extractor.pipeline import ExtractionPipeline
 logger = logging.getLogger(__name__)
 
 
+async def _generate_gif_preview(video_path: Path, gif_path: Path, job_id) -> None:
+    """Generate a 4-second animated GIF preview; stored in previews_dir/{job_id}.gif."""
+    try:
+        probe = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "quiet", "-print_format", "json",
+            "-show_format", str(video_path),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await probe.communicate()
+        try:
+            import json as _json
+            duration = float(_json.loads(stdout)["format"]["duration"])
+        except Exception:
+            duration = 30.0
+
+        start = min(max(duration * 0.15, 1.0), 30.0)
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{start:.2f}",
+            "-i", str(video_path),
+            "-t", "4",
+            "-vf", (
+                "fps=10,scale=320:-1:flags=lanczos,"
+                "split[s0][s1];[s0]palettegen=max_colors=64[p];[s1][p]paletteuse"
+            ),
+            "-loop", "0",
+            str(gif_path),
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            logger.warning("GIF preview failed for %s: %s", job_id, stderr.decode()[-300:])
+        else:
+            logger.info("GIF preview saved: %s", gif_path)
+    except Exception as exc:
+        logger.warning("GIF preview error for %s: %s", job_id, exc)
+
+
 class JobRunner:
     """
     Orchestrates the full lifecycle of a single job:
@@ -159,6 +201,14 @@ class JobRunner:
                 "status": "done", "output": str(output_path)
             })
             logger.info("Job %s complete: %s", self.job_id, output_path)
+
+            # Step 7: Generate GIF preview in the background (non-blocking)
+            previews_dir = self._settings.previews_dir
+            previews_dir.mkdir(parents=True, exist_ok=True)
+            gif_path = previews_dir / f"{self.job_id}.gif"
+            asyncio.create_task(
+                _generate_gif_preview(output_path, gif_path, self.job_id)
+            )
 
         except AssemblyError as exc:
             logger.error("Job %s assembly failed: %s", self.job_id, exc)
