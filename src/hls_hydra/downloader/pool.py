@@ -4,7 +4,8 @@ import asyncio
 import logging
 import uuid
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+
+from hls_hydra.downloader.utils import seg_ext as _seg_ext
 
 from hls_hydra.db.models import Segment
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
@@ -12,24 +13,6 @@ from hls_hydra.downloader.progress import ProgressTracker
 from hls_hydra.downloader.worker import download_segment
 
 logger = logging.getLogger(__name__)
-
-
-def _seg_ext(url: str) -> str:
-    """Guess file extension from URL mime query param or path suffix."""
-    try:
-        qs = parse_qs(urlparse(url).query)
-        mime = (qs.get("mime") or [""])[0].lower()
-        if "mp4" in mime:
-            return "mp4"
-        if "webm" in mime:
-            return "webm"
-        path = urlparse(url).path
-        for ext in (".mp4", ".webm", ".m4v", ".m4a", ".ts"):
-            if path.endswith(ext):
-                return ext.lstrip(".")
-    except Exception:
-        pass
-    return "ts"
 
 
 class DownloadPool:

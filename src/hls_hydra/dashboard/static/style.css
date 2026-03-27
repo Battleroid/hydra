@@ -579,29 +579,44 @@ textarea::placeholder { color: var(--text-muted); }
   border-bottom: none;
 }
 
-/* ── Mini progress bar (in job row status cell) ──────────────────────────── */
+/* ── Progress bar (in job row status cell) ───────────────────────────────── */
 
 .progress-mini-wrap {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.3rem;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
 }
 
 .progress-mini-track {
   flex: 1;
-  height: 4px;
+  height: 8px;
   background: var(--border);
-  border-radius: 2px;
+  border-radius: 4px;
   overflow: hidden;
-  min-width: 2.5rem;
+  min-width: 3rem;
 }
 
 .progress-mini-fill {
   height: 100%;
+  border-radius: 4px;
+  transition: width 0.4s ease;
   background: var(--color-done);
-  border-radius: 2px;
-  transition: width 0.35s ease;
+}
+
+/* Status-tinted bars */
+tr[data-status="running"] .progress-mini-fill,
+tr[data-status="pending"] .progress-mini-fill {
+  background: linear-gradient(90deg, var(--color-running) 0%, #93c5fd 50%, var(--color-running) 100%);
+  background-size: 200% 100%;
+  animation: progress-shimmer 1.8s linear infinite;
+}
+tr[data-status="failed"] .progress-mini-fill { background: var(--color-failed); }
+tr[data-status="paused"] .progress-mini-fill { background: var(--color-paused); }
+
+@keyframes progress-shimmer {
+  from { background-position: 100% 0; }
+  to   { background-position: -100% 0; }
 }
 
 .progress-mini-label {
@@ -847,4 +862,149 @@ textarea::placeholder { color: var(--text-muted); }
   header h1 { font-size: 1rem; }
 
   .btn-sm { padding: 0.25rem 0.55rem; font-size: 0.78rem; }
+}
+
+/* ── Downloads grid ──────────────────────────────────────────────────────── */
+
+.downloads-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.video-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  display: flex;
+  flex-direction: column;
+}
+
+.video-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 4px 16px rgba(99,102,241,.15);
+}
+
+.preview-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--bg);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.preview-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.preview-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.preview-placeholder:hover { color: var(--accent); }
+
+.preview-loading {
+  font-size: 1.2rem;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.video-card-body {
+  padding: 0.75rem;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.video-card-url {
+  font-size: 0.78rem;
+  color: var(--text);
+  word-break: break-all;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.video-card-meta {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  margin-top: auto;
+  padding-top: 0.4rem;
+}
+
+.video-card-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.video-card-actions a.btn-sm {
+  text-decoration: none;
+  text-align: center;
+}
+
+/* ── Proxy stats table (inside job detail drawer) ────────────────────────── */
+
+.proxy-stats-wrap { margin-top: 0.5rem; }
+
+.proxy-stats-table {
+  width: 100%;
+  font-size: 0.78rem;
+  border-collapse: collapse;
+}
+
+.proxy-stats-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.2rem 0.4rem 0.3rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.proxy-stats-table td {
+  padding: 0.2rem 0.4rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.proxy-stats-table tr:last-child td { border-bottom: none; }
+
+.proxy-stat-done   { color: var(--color-done); font-weight: 600; }
+.proxy-stat-failed { color: var(--color-failed); font-weight: 600; }
+
+.proxy-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 60px;
+}
+.proxy-bar-track {
+  flex: 1;
+  height: 5px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.proxy-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--color-done);
+  transition: width 0.3s;
 }

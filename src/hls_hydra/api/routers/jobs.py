@@ -1,10 +1,15 @@
 """Job CRUD and lifecycle endpoints."""
 from __future__ import annotations
+import asyncio
+import json
+import logging
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +19,8 @@ from hls_hydra.db.repositories.log_repo import LogRepo
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
 from hls_hydra.job.manager import JobManager
 from hls_hydra.job.state import InvalidStateTransitionError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -81,11 +88,14 @@ async def create_job(
 
 @router.get("", response_model=list[JobResponse])
 async def list_jobs(
-    limit: int = 50,
+    limit: int = 100,
     offset: int = 0,
+    status_filter: str | None = None,
     mgr: JobManager = Depends(get_job_manager),
 ):
     jobs = await mgr.list_jobs(limit=limit, offset=offset)
+    if status_filter:
+        jobs = [j for j in jobs if j.status == status_filter]
     return [JobResponse.from_orm(j) for j in jobs]
 
 
@@ -156,3 +166,86 @@ async def get_job_logs(
         LogEntryResponse(ts=log.ts, level=log.level, msg=log.msg)
         for log in logs
     ]
+
+
+@router.get("/{job_id}/download")
+async def download_job_file(
+    job_id: uuid.UUID,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    """Serve the assembled output file as an attachment download."""
+    job = await mgr.get_job(job_id)
+    if job is None or not job.output_path:
+        raise HTTPException(status_code=404, detail="No output file for this job")
+    path = Path(job.output_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found on disk")
+    return FileResponse(
+        str(path),
+        media_type="application/octet-stream",
+        filename=path.name,
+        headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+    )
+
+
+async def _generate_gif_preview(video_path: Path, gif_path: Path) -> None:
+    """Generate a 4-second animated GIF preview using ffmpeg palette method."""
+    # Probe for duration
+    probe = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "quiet", "-print_format", "json",
+        "-show_format", str(video_path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await probe.communicate()
+    try:
+        duration = float(json.loads(stdout)["format"]["duration"])
+    except Exception:
+        duration = 30.0
+
+    # Start 15% into the video (skips intros), max 30 s in
+    start = min(max(duration * 0.15, 1.0), 30.0)
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-ss", f"{start:.2f}",
+        "-i", str(video_path),
+        "-t", "4",
+        "-vf", (
+            "fps=10,scale=320:-1:flags=lanczos,"
+            "split[s0][s1];[s0]palettegen=max_colors=64[p];[s1][p]paletteuse"
+        ),
+        "-loop", "0",
+        str(gif_path),
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg GIF failed: {stderr.decode()[-300:]}")
+
+
+@router.get("/{job_id}/preview")
+async def get_job_preview(
+    job_id: uuid.UUID,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    """Return a cached animated GIF preview of the job's output video."""
+    job = await mgr.get_job(job_id)
+    if job is None or job.status != "done" or not job.output_path:
+        raise HTTPException(status_code=404, detail="No completed output for this job")
+    output_path = Path(job.output_path)
+    if not output_path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found on disk")
+
+    preview_path = output_path.parent / "preview.gif"
+    if not preview_path.exists():
+        try:
+            await _generate_gif_preview(output_path, preview_path)
+        except Exception as exc:
+            logger.warning("Preview generation failed for %s: %s", job_id, exc)
+            raise HTTPException(status_code=500, detail=f"Preview generation failed: {exc}")
+
+    return FileResponse(str(preview_path), media_type="image/gif")

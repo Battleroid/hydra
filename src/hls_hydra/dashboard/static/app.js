@@ -12,8 +12,9 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
     document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(`tab-${target}`).classList.add("active");
-    if (target === "proxies") loadProxies();
-    if (target === "settings") loadSettings();
+    if (target === "proxies")   loadProxies();
+    if (target === "settings")  loadSettings();
+    if (target === "downloads") loadDownloads();
   });
 });
 
@@ -182,7 +183,7 @@ function buildJobRow(job) {
     : "";
 
   return `
-  <tr id="row-${job.id}" class="row-clickable" onclick="toggleDetail('${job.id}')">
+  <tr id="row-${job.id}" class="row-clickable" data-status="${job.status}" onclick="toggleDetail('${job.id}')">
     <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
     <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
     <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}</td>
@@ -208,6 +209,7 @@ function updateJobRow(jobId, patch) {
   if (!row) { loadJobs(); return; }
 
   if (patch.status !== undefined) {
+    row.dataset.status = patch.status;
     const sc = row.querySelector(".col-status");
     if (sc) {
       const progressEl = sc.querySelector(".progress-mini-wrap");
@@ -298,9 +300,9 @@ function _renderDetailContent(job, segments, logs, jobId) {
   // Metadata
   const metaRows = [
     ["URL",        `<a href="${escHtml(job.url)}" target="_blank" rel="noopener">${escHtml(truncate(job.url, 90))}</a>`],
-    ["Stream URL", job.stream_url    ? `<code>${escHtml(job.stream_url)}</code>`    : "–"],
-    ["Format",     job.stream_format ? escHtml(job.stream_format)                   : "–"],
-    ["Output",     job.output_path   ? `<code>${escHtml(job.output_path)}</code>`   : "–"],
+    ["Stream URL", job.stream_url    ? `<code style="word-break:break-all">${escHtml(truncate(job.stream_url,120))}</code>` : "–"],
+    ["Format",     job.stream_format ? escHtml(job.stream_format) : "–"],
+    ["Output",     job.output_path   ? `<code>${escHtml(job.output_path)}</code>` : "–"],
     ["Created",    formatDate(job.created_at)],
     ["Started",    formatDate(job.started_at)],
     ["Ended",      formatDate(job.ended_at)],
@@ -322,6 +324,9 @@ function _renderDetailContent(job, segments, logs, jobId) {
       ).join("")}</div>`
     : `<span class="detail-empty">No segments yet.</span>`;
 
+  // Proxy stats
+  const proxyStatsHtml = _buildProxyStats(segments);
+
   // Logs
   const logsHtml = logs.length > 0
     ? logs.map(l => {
@@ -331,10 +336,15 @@ function _renderDetailContent(job, segments, logs, jobId) {
       }).join("")
     : `<span class="detail-empty">No logs.</span>`;
 
+  const downloadBtn = (job.status === "done" && job.output_path)
+    ? `<a class="btn-sm" href="${API}/jobs/${jobId}/download">Download</a>`
+    : "";
+
   return `
     <div class="detail-header">
       <span>Job <code>${shortId(jobId)}</code></span>
       <div class="detail-header-actions">
+        ${downloadBtn}
         <button class="btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
         <button class="btn-sm" onclick="closeDetail()">✕ Close</button>
       </div>
@@ -347,6 +357,10 @@ function _renderDetailContent(job, segments, logs, jobId) {
       <div class="detail-right">
         <div class="detail-section-title">Segments <span class="hint">${countStr}</span></div>
         ${segGridHtml}
+        <div class="proxy-stats-wrap">
+          <div class="detail-section-title" style="margin-top:.75rem">Proxy Usage</div>
+          ${proxyStatsHtml}
+        </div>
       </div>
     </div>
     <div class="detail-logs-section">
@@ -356,10 +370,107 @@ function _renderDetailContent(job, segments, logs, jobId) {
   `.trim();
 }
 
+function _buildProxyStats(segments) {
+  const stats = {};
+  let directDone = 0, directFailed = 0;
+
+  for (const s of segments) {
+    if (!s.proxy_used) {
+      if (s.state === "done")   directDone++;
+      if (s.state === "failed") directFailed++;
+      continue;
+    }
+    if (!stats[s.proxy_used]) stats[s.proxy_used] = { done: 0, failed: 0 };
+    if (s.state === "done")   stats[s.proxy_used].done++;
+    if (s.state === "failed") stats[s.proxy_used].failed++;
+  }
+
+  const entries = Object.entries(stats);
+  if (directDone + directFailed > 0) {
+    entries.unshift(["direct", { done: directDone, failed: directFailed }]);
+  }
+
+  if (!entries.length) return `<span class="detail-empty">No proxy data yet.</span>`;
+
+  const rows = entries.map(([proxy, c]) => {
+    const total = c.done + c.failed;
+    const pct   = total > 0 ? Math.round((c.done / total) * 100) : 0;
+    const barColor = pct >= 80 ? "var(--color-done)" : pct >= 40 ? "var(--color-paused)" : "var(--color-failed)";
+    return `<tr>
+      <td><code style="font-size:.72rem">${escHtml(proxy)}</code></td>
+      <td class="proxy-stat-done">${c.done}</td>
+      <td class="proxy-stat-failed">${c.failed}</td>
+      <td>
+        <div class="proxy-bar-wrap">
+          <div class="proxy-bar-track"><div class="proxy-bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
+          <span style="font-size:.72rem;color:var(--text-muted);white-space:nowrap">${pct}%</span>
+        </div>
+      </td>
+    </tr>`;
+  }).join("");
+
+  return `<table class="proxy-stats-table">
+    <thead><tr><th>Proxy</th><th>Done</th><th>Failed</th><th>Rate</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1048576).toFixed(1)} MB`;
+}
+
+// ── Downloads ────────────────────────────────────────────────────────────
+
+async function loadDownloads() {
+  try {
+    const jobs = await apiFetch("/jobs?status_filter=done&limit=100");
+    renderDownloadsGrid(jobs || []);
+  } catch (err) {
+    appendLog(`Failed to load downloads: ${err.message}`, "error");
+  }
+}
+
+function renderDownloadsGrid(jobs) {
+  const grid = document.getElementById("downloads-grid");
+  const done = (jobs || []).filter(j => j.output_path);
+  if (!done.length) {
+    grid.innerHTML = `<p class="detail-empty">No completed downloads yet.</p>`;
+    return;
+  }
+  done.sort((a, b) => new Date(b.ended_at || b.created_at) - new Date(a.ended_at || a.created_at));
+  grid.innerHTML = done.map(buildVideoCard).join("");
+}
+
+function buildVideoCard(job) {
+  const filename = job.output_path ? job.output_path.split("/").pop() : "output";
+  return `
+<div class="video-card" id="vcard-${job.id}">
+  <div class="preview-wrap" id="preview-${job.id}" onclick="loadPreview('${job.id}')">
+    <div class="preview-placeholder">▶</div>
+  </div>
+  <div class="video-card-body">
+    <div class="video-card-url" title="${escHtml(job.url)}">${escHtml(job.url)}</div>
+    <div class="video-card-meta">${escHtml(filename)} · ${formatDate(job.ended_at)}</div>
+    <div class="video-card-actions">
+      <a class="btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">Download</a>
+      <button class="btn-sm" onclick="loadPreview('${job.id}')">Preview</button>
+    </div>
+  </div>
+</div>`.trim();
+}
+
+function loadPreview(jobId) {
+  const wrap = document.getElementById(`preview-${jobId}`);
+  if (!wrap || wrap.querySelector("img")) return;
+  wrap.innerHTML = `<div class="preview-placeholder preview-loading">⟳</div>`;
+  const img = new Image();
+  img.onload = () => { wrap.innerHTML = ""; wrap.appendChild(img); };
+  img.onerror = () => {
+    wrap.innerHTML = `<div class="preview-placeholder" style="font-size:.8rem;color:var(--color-failed)">Preview unavailable</div>`;
+  };
+  img.src = `${API}/jobs/${jobId}/preview`;
 }
 
 // ── Proxies ──────────────────────────────────────────────────────────────

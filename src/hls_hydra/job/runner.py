@@ -12,9 +12,11 @@ from hls_hydra.db.repositories.job_repo import JobRepo
 from hls_hydra.db.repositories.log_repo import LogRepo
 from hls_hydra.db.repositories.proxy_repo import ProxyRepo
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
+from hls_hydra.downloader import aria2 as aria2_dl
 from hls_hydra.downloader.assembler import assemble, AssemblyError
 from hls_hydra.downloader.pool import DownloadPool
 from hls_hydra.downloader.progress import ProgressTracker
+from hls_hydra.downloader.utils import seg_ext
 from hls_hydra.extractor.base import DRMDetectedError, ExtractionFailedError
 from hls_hydra.extractor.models import StreamFormat
 from hls_hydra.extractor.parsers import m3u8_parser, mpd_parser
@@ -210,8 +212,15 @@ class JobRunner:
             # Direct (non-segmented) downloads must not go through a proxy:
             # the signed URL is IP-bound and will 403 from a different IP.
             is_direct = stream_format == StreamFormat.UNKNOWN
-            proxy_urls = [] if is_direct else await self._get_proxy_urls()
 
+            # For direct downloads, prefer aria2c (multi-connection, faster).
+            if is_direct and len(pending_segments) == 1 and aria2_dl.is_available():
+                await self._download_with_aria2(
+                    pending_segments[0], total_segments, headers, verify_ssl
+                )
+                return
+
+            proxy_urls = [] if is_direct else await self._get_proxy_urls()
             tracker = ProgressTracker(str(self.job_id), total_segments)
             tracker.on_update(self._make_progress_callback(tracker))
 
@@ -299,6 +308,71 @@ class JobRunner:
             # --- Auto-teardown: destroy proxies spawned for this job ---
             if self._proxy_manager and auto_spawned_ids:
                 await self._proxy_manager.teardown_auto_spawned(auto_spawned_ids)
+
+    async def _download_with_aria2(
+        self, segment, total_segments: int, headers: dict, verify_ssl: bool
+    ) -> None:
+        """Download a single direct-URL segment via aria2c."""
+        settings = self._settings
+        dest = (
+            settings.output_dir
+            / str(self.job_id)
+            / "segs"
+            / f"{segment.index:06d}.{seg_ext(segment.url)}"
+        )
+
+        await self._log("Using aria2c for direct download (multi-connection)")
+
+        async with self._session_factory() as session:
+            await SegmentRepo(session).update_state(segment.id, SegmentState.DOWNLOADING.value)
+            await session.commit()
+
+        # Emit initial progress so the UI shows 0 %
+        await self._broadcast({
+            "type": "segment_done",
+            "job_id": str(self.job_id),
+            "segments_done": 0,
+            "total_segments": 100,
+        })
+
+        async def on_progress(pct: int, downloaded: int, total: int) -> None:
+            await self._broadcast({
+                "type": "segment_done",
+                "job_id": str(self.job_id),
+                "segments_done": pct,
+                "total_segments": 100,
+            })
+
+        try:
+            await aria2_dl.download(
+                segment.url,
+                dest,
+                headers=headers,
+                verify_ssl=verify_ssl,
+                connections=16,
+                on_progress=on_progress,
+            )
+        except Exception as exc:
+            async with self._session_factory() as session:
+                await SegmentRepo(session).update_state(segment.id, SegmentState.FAILED.value)
+                await session.commit()
+            raise
+
+        nbytes = dest.stat().st_size
+        async with self._session_factory() as session:
+            await SegmentRepo(session).update_state(
+                segment.id, SegmentState.DONE.value,
+                file_path=str(dest), bytes_downloaded=nbytes,
+            )
+            await session.commit()
+
+        await self._log(f"aria2c download complete: {nbytes / 1_048_576:.1f} MB")
+        await self._broadcast({
+            "type": "segment_done",
+            "job_id": str(self.job_id),
+            "segments_done": 100,
+            "total_segments": 100,
+        })
 
     async def _get_proxy_urls(self) -> list[str]:
         async with self._session_factory() as session:

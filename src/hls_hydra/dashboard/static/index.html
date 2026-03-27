@@ -23,6 +23,7 @@
 
   <nav class="tab-bar">
     <button class="tab-btn active" data-tab="jobs">Jobs</button>
+    <button class="tab-btn" data-tab="downloads">Downloads</button>
     <button class="tab-btn" data-tab="proxies">Proxy Pool</button>
     <button class="tab-btn" data-tab="settings">Settings</button>
   </nav>
@@ -80,6 +81,24 @@
       </div>
 
     </div><!-- /tab-jobs -->
+
+    <!-- ═══════════════════════════ DOWNLOADS TAB ═══════════════════════ -->
+    <div id="tab-downloads" class="tab-panel">
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Completed Downloads</h2>
+          <button class="btn-sm" onclick="loadDownloads()">Refresh</button>
+        </div>
+        <p class="hint" style="margin-bottom:1rem">
+          Click a preview to load the animated GIF. Use the Download button to save the file.
+        </p>
+        <div id="downloads-grid" class="downloads-grid">
+          <p style="color:var(--text-muted);font-size:.85rem">Loading…</p>
+        </div>
+      </div>
+
+    </div><!-- /tab-downloads -->
 
     <!-- ══════════════════════════════ PROXIES TAB ════════════════════════ -->
     <div id="tab-proxies" class="tab-panel">
@@ -352,6 +371,8 @@
               <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Cancel a job</td></tr>
               <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/segments</code></td><td>Per-segment state &amp; progress</td></tr>
               <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/logs</code></td><td>Job log entries (most-recent-first)</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/download</code></td><td>Download the assembled output file</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/preview</code></td><td>Animated GIF preview (generated on first request)</td></tr>
               <tr><td><span class="method get">GET</span></td><td><code>/api/v1/proxies</code></td><td>List active proxies</td></tr>
               <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies</code></td><td>Add a manual proxy</td></tr>
               <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/proxies/{id}</code></td><td>Deactivate a proxy</td></tr>
