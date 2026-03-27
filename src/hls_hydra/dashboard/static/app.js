@@ -646,9 +646,23 @@ function formatDate(iso) {
   return isNaN(d) ? iso : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+// ── Theme ─────────────────────────────────────────────────────────────────
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const icon = document.getElementById("theme-icon");
+  if (icon) icon.textContent = theme === "light" ? "☾" : "☀";
+  try { localStorage.setItem("hydra-theme", theme); } catch {}
+}
+
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────
 
 (function init() {
+  try { applyTheme(localStorage.getItem("hydra-theme") || "dark"); } catch { applyTheme("dark"); }
   wsConnect();
   loadJobs();
   setInterval(loadJobs, 10_000);

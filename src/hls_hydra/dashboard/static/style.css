@@ -22,6 +22,37 @@
   --color-cancelled: #6b7280;
 }
 
+/* ── Light theme ─────────────────────────────────────────────────────────── */
+
+:root[data-theme="light"] {
+  --bg:            #f0f2f9;
+  --surface:       #ffffff;
+  --surface-hover: #f5f7fd;
+  --border:        #dde1ef;
+  --border-subtle: #eceef6;
+  --row-hover:     #f0f2fa;
+
+  --text:          #1e2130;
+  --text-muted:    #6b7280;
+
+  --color-pending:   #6b7280;
+  --color-running:   #2563eb;
+  --color-done:      #059669;
+  --color-failed:    #dc2626;
+  --color-paused:    #d97706;
+  --color-cancelled: #6b7280;
+}
+
+/* Tint adjustments for light mode colored text-on-light-bg elements */
+:root[data-theme="light"] .source-cloud { color: #4338ca; }
+:root[data-theme="light"] .source-free  { color: #047857; }
+:root[data-theme="light"] .method.get   { color: #047857; }
+:root[data-theme="light"] .method.post  { color: #1d4ed8; }
+:root[data-theme="light"] .method.patch { color: #b45309; }
+:root[data-theme="light"] .method.del   { color: #b91c1c; }
+:root[data-theme="light"] .method.ws    { color: #6d28d9; }
+:root[data-theme="light"] .detail-log-line { color: #374151; }
+
 /* ── Reset ──────────────────────────────────────────────────────────────── */
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -58,6 +89,7 @@ header {
   position: sticky;
   top: 0;
   z-index: 10;
+  gap: 1rem;
 }
 
 header h1 {
@@ -65,6 +97,14 @@ header h1 {
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--accent);
+  flex-shrink: 0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
 }
 
 #ws-status {
@@ -73,6 +113,27 @@ header h1 {
   gap: 0.5rem;
   font-size: 0.8rem;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── Theme toggle button ─────────────────────────────────────────────────── */
+
+.theme-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0.3rem 0.6rem;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.theme-toggle:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 #ws-dot {
@@ -702,4 +763,88 @@ textarea::placeholder { color: var(--text-muted); }
   font-size: 0.82rem;
   color: var(--text-muted);
   font-style: italic;
+}
+
+/* ── Responsive / Mobile ─────────────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  main {
+    max-width: 100%;
+    margin: 1.5rem auto;
+    padding: 0 1rem;
+  }
+}
+
+@media (max-width: 768px) {
+  header {
+    padding: 0.75rem 1rem;
+  }
+
+  main {
+    margin: 1rem auto;
+    padding: 0 0.75rem;
+  }
+
+  .card {
+    padding: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .tab-bar {
+    padding: 0 0.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tab-bar::-webkit-scrollbar { display: none; }
+  .tab-btn { white-space: nowrap; flex-shrink: 0; }
+
+  .proxy-controls {
+    flex-direction: column;
+  }
+  .proxy-controls .card { margin-bottom: 1rem; }
+
+  #log-panel { height: 150px; }
+
+  .detail-body { flex-direction: column; gap: 1.25rem; }
+  .detail-left, .detail-right { min-width: 0; }
+}
+
+@media (max-width: 600px) {
+  header h1 { font-size: 1.1rem; }
+  #ws-label  { display: none; }   /* hide text, keep the dot */
+
+  /* Submit form stacks vertically */
+  #submit-form { flex-direction: column; }
+  #submit-btn  { width: 100%; }
+
+  /* All form rows wrap and shrink on mobile */
+  .form-row { flex-wrap: wrap; gap: 0.75rem; }
+  .field.field-sm { flex: 1 1 8rem; }
+  .field.field-xs { flex: 1 1 6rem; }
+  .field.field-btn { flex: 1 1 auto; }
+
+  /* Hide URL column — it's visible in the detail drawer */
+  #jobs-table .col-url { display: none; }
+
+  /* Tighter table cells */
+  td, th { padding: 0.45rem 0.5rem; }
+
+  .col-id      { width: 6rem; }
+  .col-status  { width: auto; }
+  .col-created { width: 6.5rem; font-size: 0.78rem; }
+  .col-actions { white-space: nowrap; }
+
+  /* Detail panel uses full width */
+  .detail-panel { margin-left: 0; border-left-width: 2px; }
+  .detail-meta-key { flex: 0 0 4.5rem; }
+}
+
+@media (max-width: 420px) {
+  /* Hide created column too — very tight screens */
+  #jobs-table .col-created { display: none; }
+
+  header h1 { font-size: 1rem; }
+
+  .btn-sm { padding: 0.25rem 0.55rem; font-size: 0.78rem; }
 }
