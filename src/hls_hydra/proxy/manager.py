@@ -7,8 +7,13 @@ import uuid
 from hls_hydra.config import get_settings
 from hls_hydra.db.repositories.proxy_repo import ProxyRepository
 from hls_hydra.proxy.health import check_proxy, compute_health_score
+from hls_hydra.proxy.strategies import make_strategy
 
 logger = logging.getLogger(__name__)
+
+
+class ProxyBudgetExceededError(Exception):
+    """Raised when the hard proxy budget limit has been reached."""
 
 
 class ProxyManager:
@@ -16,6 +21,13 @@ class ProxyManager:
         self._session_factory = session_factory
         self._settings = get_settings()
         self._lock = asyncio.Lock()
+        self._strategy = make_strategy(self._settings.proxy_spawn_strategy)
+        # Track per-provider active spawn counts in memory for strategy decisions
+        self._provider_usage: dict[str, int] = {}
+
+    # ------------------------------------------------------------------
+    # Basic CRUD
+    # ------------------------------------------------------------------
 
     async def add_proxy(self, ip, port, proxy_type="http",
                         cloud_provider=None, cloud_instance_id=None, region=None):
@@ -42,6 +54,10 @@ class ProxyManager:
             if p.health >= min_health
         ]
 
+    # ------------------------------------------------------------------
+    # Health reporting
+    # ------------------------------------------------------------------
+
     async def report_success(self, proxy_id: uuid.UUID) -> None:
         async with self._session_factory() as session:
             repo = ProxyRepository(session)
@@ -65,6 +81,10 @@ class ProxyManager:
                     logger.warning("Proxy %s deactivated after %d failures",
                                    proxy_id, new_failures)
 
+    # ------------------------------------------------------------------
+    # Health check loop
+    # ------------------------------------------------------------------
+
     async def health_check_loop(self) -> None:
         """Periodically health-check all active proxies. Run as a background task."""
         while True:
@@ -85,6 +105,26 @@ class ProxyManager:
         else:
             await self.report_failure(proxy_id)
 
+    # ------------------------------------------------------------------
+    # Cloud spawning
+    # ------------------------------------------------------------------
+
+    async def _count_active_cloud_proxies(self) -> int:
+        """Count cloud-spawned proxies that are currently active."""
+        async with self._session_factory() as session:
+            proxies = await ProxyRepository(session).get_all_active()
+        return sum(1 for p in proxies if p.cloud_provider is not None)
+
+    async def _count_per_provider(self) -> dict[str, int]:
+        """Count active cloud proxies grouped by provider."""
+        async with self._session_factory() as session:
+            proxies = await ProxyRepository(session).get_all_active()
+        counts: dict[str, int] = {}
+        for p in proxies:
+            if p.cloud_provider:
+                counts[p.cloud_provider] = counts.get(p.cloud_provider, 0) + 1
+        return counts
+
     async def spawn_proxies(self, provider: str, count: int, region: str) -> list:
         """Spawn cloud proxies using the named provider."""
         from hls_hydra.proxy.spawner import SpawnerFactory
@@ -103,75 +143,155 @@ class ProxyManager:
 
     async def auto_spawn_if_needed(self, reason: str = "") -> list:
         """
-        Check if the healthy proxy pool is below proxy_auto_spawn_min_healthy and
-        spawn cloud proxies automatically if proxy_auto_spawn_provider is configured.
+        Check the healthy proxy pool and spawn cloud proxies if below the minimum.
+
+        Decision order:
+        1. If no providers configured — skip.
+        2. Check free proxy sources first; if they bring pool above minimum — skip cloud.
+        3. Enforce hard budget limit; raise ProxyBudgetExceededError if hit.
+        4. Warn (log) at soft budget limit but continue.
+        5. Use the configured strategy to pick which provider to spawn from.
 
         Returns newly spawned Proxy ORM objects (empty list if nothing was spawned).
         """
         settings = self._settings
-        if not settings.proxy_auto_spawn_provider:
+        providers = settings.proxy_auto_spawn_providers
+        if not providers:
             return []
 
-        async with self._session_factory() as session:
-            active = await ProxyRepository(session).get_all_active()
-        healthy = [p for p in active if p.health >= 0.3]
+        async with self._lock:
+            async with self._session_factory() as session:
+                active = await ProxyRepository(session).get_all_active()
+            healthy = [p for p in active if p.health >= 0.3]
 
-        if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
-            return []
+            if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
+                return []
 
-        logger.info(
-            "Auto-spawning %d proxy/proxies via %s (healthy=%d, min=%d%s)",
-            settings.proxy_auto_spawn_count,
-            settings.proxy_auto_spawn_provider,
-            len(healthy),
-            settings.proxy_auto_spawn_min_healthy,
-            f", reason: {reason}" if reason else "",
-        )
-        try:
-            spawned = await self.spawn_proxies(
-                provider=settings.proxy_auto_spawn_provider,
-                count=settings.proxy_auto_spawn_count,
-                region=settings.proxy_auto_spawn_region,
+            # Try free proxies first before touching cloud budget
+            if settings.proxy_free_list_url or settings.proxy_free_list_file:
+                added = await self._refresh_free_proxies()
+                if added > 0:
+                    # Re-check healthy count
+                    async with self._session_factory() as session:
+                        active = await ProxyRepository(session).get_all_active()
+                    healthy = [p for p in active if p.health >= 0.3]
+                    if len(healthy) >= settings.proxy_auto_spawn_min_healthy:
+                        return []
+
+            # Budget checks
+            cloud_count = await self._count_active_cloud_proxies()
+            hard = settings.proxy_budget_hard_limit
+            soft = settings.proxy_budget_soft_limit
+
+            if hard > 0 and cloud_count >= hard:
+                logger.error(
+                    "Hard proxy budget reached (%d/%d). Not spawning more cloud proxies.",
+                    cloud_count, hard,
+                )
+                raise ProxyBudgetExceededError(
+                    f"Hard proxy budget of {hard} reached (active cloud proxies: {cloud_count})"
+                )
+
+            if soft > 0 and cloud_count >= soft:
+                logger.warning(
+                    "Soft proxy budget reached (%d/%d cloud proxies active). "
+                    "Spawning anyway but consider raising proxy_budget_soft_limit.",
+                    cloud_count, soft,
+                )
+
+            # Pick provider using configured strategy
+            per_provider = await self._count_per_provider()
+            provider = self._strategy.pick(providers, per_provider)
+
+            logger.info(
+                "Auto-spawning %d proxy/proxies via %s "
+                "(strategy=%s, healthy=%d, min=%d, cloud_active=%d%s)",
+                settings.proxy_auto_spawn_count,
+                provider,
+                settings.proxy_spawn_strategy,
+                len(healthy),
+                settings.proxy_auto_spawn_min_healthy,
+                cloud_count,
+                f", reason: {reason}" if reason else "",
             )
-            logger.info("Auto-spawned %d proxy/proxies", len(spawned))
-            return spawned
-        except Exception as exc:
-            logger.warning("Auto-spawn failed: %s", exc)
-            return []
+            try:
+                spawned = await self.spawn_proxies(
+                    provider=provider,
+                    count=settings.proxy_auto_spawn_count,
+                    region=settings.proxy_auto_spawn_region,
+                )
+                logger.info("Auto-spawned %d proxy/proxies via %s", len(spawned), provider)
+                return spawned
+            except Exception as exc:
+                logger.warning("Auto-spawn via %s failed: %s", provider, exc)
+                return []
 
     async def teardown_auto_spawned(self, proxy_ids: list) -> None:
         """
         Destroy cloud VMs and deactivate DB records for auto-spawned proxies.
-        Skipped if proxy_auto_teardown is False or no provider is configured.
+        Skipped if proxy_auto_teardown is False or no providers are configured.
         """
-        if not self._settings.proxy_auto_teardown or not proxy_ids:
+        settings = self._settings
+        if not settings.proxy_auto_teardown or not proxy_ids:
             return
-        if not self._settings.proxy_auto_spawn_provider:
-            return
-
-        from hls_hydra.proxy.spawner import SpawnerFactory
-        try:
-            spawner = SpawnerFactory.create(
-                self._settings.proxy_auto_spawn_provider, self._settings
-            )
-        except Exception as exc:
-            logger.warning("Could not create spawner for teardown: %s", exc)
+        if not settings.proxy_auto_spawn_providers:
             return
 
-        instance_ids = []
         async with self._session_factory() as session:
             repo = ProxyRepository(session)
+            # Group instance IDs by provider for correct spawner
+            provider_instances: dict[str, list[str]] = {}
             for pid in proxy_ids:
                 proxy = await repo.get(pid)
-                if proxy and proxy.cloud_instance_id:
-                    instance_ids.append(proxy.cloud_instance_id)
+                if proxy and proxy.cloud_provider and proxy.cloud_instance_id:
+                    provider_instances.setdefault(proxy.cloud_provider, []).append(
+                        proxy.cloud_instance_id
+                    )
                 if proxy:
                     await repo.deactivate(proxy.id)
             await session.commit()
 
-        if instance_ids:
+        from hls_hydra.proxy.spawner import SpawnerFactory
+        for provider, instance_ids in provider_instances.items():
             try:
+                spawner = SpawnerFactory.create(provider, settings)
                 await spawner.destroy(instance_ids)
-                logger.info("Torn down %d auto-spawned proxy/proxies", len(instance_ids))
+                logger.info(
+                    "Torn down %d auto-spawned proxy/proxies (provider=%s)",
+                    len(instance_ids), provider,
+                )
             except Exception as exc:
-                logger.warning("Teardown error (instances may still be running): %s", exc)
+                logger.warning(
+                    "Teardown error for provider %s (instances may still be running): %s",
+                    provider, exc,
+                )
+
+    # ------------------------------------------------------------------
+    # Free proxy list
+    # ------------------------------------------------------------------
+
+    async def _refresh_free_proxies(self) -> int:
+        """Load free proxies from configured URL or file. Returns count added."""
+        from hls_hydra.proxy.free_list import load_free_proxies
+
+        settings = self._settings
+        total = 0
+        for source in filter(None, [settings.proxy_free_list_url,
+                                     str(settings.proxy_free_list_file) if settings.proxy_free_list_file else None]):
+            try:
+                n = await load_free_proxies(
+                    source=source,
+                    proxy_manager=self,
+                    check_before_add=settings.proxy_free_list_check_before_add,
+                )
+                total += n
+            except Exception as exc:
+                logger.warning("Failed to load free proxies from %s: %s", source, exc)
+        return total
+
+    async def load_free_proxies_now(self) -> int:
+        """
+        Public method: trigger an immediate free-proxy refresh.
+        Returns the number of proxies added.
+        """
+        return await self._refresh_free_proxies()

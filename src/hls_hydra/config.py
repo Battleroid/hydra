@@ -26,13 +26,26 @@ class Settings(BaseSettings):
     proxy_max_failures: int = 3
 
     # Automatic proxy spawning
-    # Set proxy_auto_spawn_provider to enable (e.g. "digitalocean", "aws", "gcp", "flyio")
-    proxy_auto_spawn_provider: str | None = None
+    # Comma-separated list of cloud providers to enable (digitalocean, aws, gcp, flyio).
+    # Single value also accepted: proxy_auto_spawn_providers=digitalocean
+    proxy_auto_spawn_providers: list[str] = []
     proxy_auto_spawn_region: str = "us-east-1"
     proxy_auto_spawn_count: int = 2          # how many to spawn per trigger
     proxy_auto_spawn_min_healthy: int = 1    # spawn if healthy pool drops below this
     proxy_auto_spawn_failure_threshold: float = 0.4  # spawn more if segment failure rate exceeds this
     proxy_auto_teardown: bool = True         # destroy auto-spawned proxies when job finishes
+
+    # Provider selection strategy: round_robin | least_used | random | priority
+    proxy_spawn_strategy: str = "round_robin"
+
+    # Proxy budget limits (cloud spawning only; 0 = unlimited)
+    proxy_budget_soft_limit: int = 10  # warn and stop spawning when active cloud proxies reach this
+    proxy_budget_hard_limit: int = 20  # absolute max; never exceed this
+
+    # Free / public proxy list (loaded at startup and/or on demand)
+    proxy_free_list_url: str | None = None   # HTTP(S) URL to a plain ip:port list
+    proxy_free_list_file: Path | None = None # Local file path to a plain ip:port list
+    proxy_free_list_check_before_add: bool = True  # health-check entries before adding
 
     # Cloud provider credentials (optional)
     do_api_token: SecretStr | None = None
@@ -50,6 +63,20 @@ class Settings(BaseSettings):
 
     # Plugin settings
     hydra_plugins_dir: Path | None = None
+
+    @field_validator("proxy_auto_spawn_providers", mode="before")
+    @classmethod
+    def parse_providers(cls, v: str | list[str]) -> list[str]:
+        if isinstance(v, str):
+            try:
+                import json
+                parsed = json.loads(v)
+                if isinstance(parsed, list):
+                    return [p.strip() for p in parsed if p.strip()]
+            except (json.JSONDecodeError, ValueError):
+                pass
+            return [p.strip() for p in v.split(",") if p.strip()]
+        return v
 
     @field_validator("cors_origins", mode="before")
     @classmethod
