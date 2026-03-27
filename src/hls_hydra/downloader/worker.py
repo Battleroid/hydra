@@ -51,6 +51,7 @@ async def download_segment(
         return True
 
     await segment_repo.update_state(segment_id, SegmentState.DOWNLOADING.value)
+    tracker.record_downloading(segment_index)
 
     proxy_config = {"http://": proxy_url, "https://": proxy_url} if proxy_url else None
 

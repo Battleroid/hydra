@@ -453,15 +453,26 @@ class JobRunner:
 
     def _make_progress_callback(self, tracker: ProgressTracker):
         async def on_progress(prog):
+            pct = round(tracker.pct, 1)
             await self._broadcast({
                 "type": "segment_done" if prog.state == "done" else "segment_failed",
                 "job_id": str(self.job_id),
+                # Top-level for updateJobRow progress bar compatibility
+                "segments_done": pct,
+                "total_segments": 100,
                 "data": {
                     "index": prog.segment_index,
                     "total": prog.total_segments,
-                    "pct": tracker.pct,
+                    "pct": pct,
                     "bytes": prog.bytes_downloaded,
                     "error": prog.error,
+                    # Per-segment speed
+                    "seg_speed_bps": int(prog.speed_bps),
+                    "seg_duration": prog.duration_seconds,
+                    # Overall job speed
+                    "job_speed_bps": int(tracker.speed_bps),
+                    "job_total_bytes": tracker.total_bytes,
+                    "job_elapsed_s": round(tracker.elapsed_seconds, 1),
                 }
             })
         return on_progress

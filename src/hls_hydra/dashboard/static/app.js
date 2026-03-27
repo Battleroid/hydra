@@ -3,6 +3,9 @@
 
 const API = "/api/v1";
 
+// Per-job speed history: { jobId: [{t, bps, totalBytes, elapsedS}] }
+const jobSpeedHistory = {};
+
 // ── Tab navigation ───────────────────────────────────────────────────────
 
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -49,13 +52,33 @@ function wsConnect() {
   });
 }
 
-function handleWsEvent({ type, job_id, status, segments_done, total_segments, message, error }) {
+function handleWsEvent(evt) {
+  const { type, job_id, status, segments_done, total_segments, message, error, data } = evt;
+  const d = data || {};
+
   if (type === "job_status") {
-    const seg = segments_done != null ? ` (${segments_done}/${total_segments ?? "?"} segs)` : "";
-    appendLog(`[${shortId(job_id)}] status → ${status}${seg}`, "event");
+    appendLog(`[${shortId(job_id)}] status → ${status}`, "event");
     updateJobRow(job_id, { status, segments_done, total_segments });
   } else if (type === "segment_done") {
-    updateJobRow(job_id, { segments_done, total_segments });
+    // Record speed sample
+    if (d.job_speed_bps != null) {
+      if (!jobSpeedHistory[job_id]) jobSpeedHistory[job_id] = [];
+      jobSpeedHistory[job_id].push({
+        t: Date.now(),
+        bps: d.job_speed_bps,
+        totalBytes: d.job_total_bytes ?? 0,
+        elapsedS: d.job_elapsed_s ?? 0,
+      });
+      if (jobSpeedHistory[job_id].length > 80) jobSpeedHistory[job_id].shift();
+    }
+    updateJobRow(job_id, {
+      segments_done: segments_done ?? d.pct,
+      total_segments: total_segments ?? 100,
+      job_speed_bps: d.job_speed_bps,
+      job_total_bytes: d.job_total_bytes,
+    });
+    // Live-update open detail drawer
+    if (openDetailId === job_id) _liveUpdateDetailSpeed(job_id);
   } else if (type === "error") {
     appendLog(`[${shortId(job_id)}] ERROR: ${error || message}`, "error");
     updateJobRow(job_id, { status: "failed" });
@@ -140,7 +163,7 @@ function renderJobsTable(jobs) {
   const tbody = document.getElementById("jobs-tbody");
   if (!jobs || !jobs.length) {
     closeDetail();
-    tbody.innerHTML = `<tr id="empty-row"><td colspan="5" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
+    tbody.innerHTML = `<tr id="empty-row"><td colspan="6" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
     return;
   }
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -182,11 +205,18 @@ function buildJobRow(job) {
     ? `<span class="error-inline" title="${escHtml(job.error_msg)}">${escHtml(truncate(job.error_msg, 80))}</span>`
     : "";
 
+  const history = jobSpeedHistory[job.id] || [];
+  const lastSample = history[history.length - 1];
+  const rateHtml = lastSample
+    ? `<span class="speed-badge">${formatSpeed(lastSample.bps)}</span><span class="speed-size">${fmtBytes(lastSample.totalBytes)}</span>`
+    : `<span class="speed-badge" style="color:var(--text-muted)">—</span>`;
+
   return `
   <tr id="row-${job.id}" class="row-clickable" data-status="${job.status}" onclick="toggleDetail('${job.id}')">
     <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
     <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
     <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}</td>
+    <td class="col-rate" id="rate-${job.id}">${rateHtml}</td>
     <td class="col-created">${formatDate(job.created_at)}</td>
     <td class="col-actions">${pauseBtn}${cancelBtn}</td>
   </tr>`.trim();
@@ -237,6 +267,14 @@ function updateJobRow(jobId, patch) {
       if (existing) existing.outerHTML = html; else sc.insertAdjacentHTML("beforeend", html);
     }
   }
+
+  if (patch.job_speed_bps != null) {
+    const rc = document.getElementById(`rate-${jobId}`);
+    if (rc) {
+      rc.innerHTML = `<span class="speed-badge">${formatSpeed(patch.job_speed_bps)}</span>`
+        + (patch.job_total_bytes != null ? `<span class="speed-size">${fmtBytes(patch.job_total_bytes)}</span>` : "");
+    }
+  }
 }
 
 function statusBadge(status) {
@@ -257,7 +295,7 @@ async function toggleDetail(jobId) {
   const detailTr = document.createElement("tr");
   detailTr.id = `detail-${jobId}`;
   detailTr.className = "job-detail-row";
-  detailTr.innerHTML = `<td colspan="5"><div class="detail-panel"><span style="color:var(--text-muted)">Loading…</span></div></td>`;
+  detailTr.innerHTML = `<td colspan="6"><div class="detail-panel"><span style="color:var(--text-muted)">Loading…</span></div></td>`;
   row.insertAdjacentElement("afterend", detailTr);
 
   await _fetchAndRenderDetail(jobId);
@@ -314,15 +352,28 @@ function _renderDetailContent(job, segments, logs, jobId) {
     `<div class="detail-meta-row"><span class="detail-meta-key">${escHtml(k)}</span><span class="detail-meta-val">${v}</span></div>`
   ).join("");
 
-  // Segment counts + grid
+  // Segment counts + grid (with per-segment speed in tooltip)
   const counts = {};
   for (const s of segments) counts[s.state] = (counts[s.state] || 0) + 1;
   const countStr = Object.entries(counts).map(([st, n]) => `${n} ${st}`).join(" · ") || "none";
+
+  // Compute total downloaded bytes from segments
+  const totalSegBytes = segments.reduce((acc, s) => acc + (s.bytes_downloaded || 0), 0);
+
   const segGridHtml = segments.length > 0
-    ? `<div class="seg-grid">${segments.map(s =>
-        `<span class="seg-dot seg-${s.state}" title="#${s.index} — ${s.state}${s.proxy_used ? " via " + s.proxy_used : ""}${s.bytes_downloaded ? " (" + fmtBytes(s.bytes_downloaded) + ")" : ""}"></span>`
-      ).join("")}</div>`
+    ? `<div class="seg-grid">${segments.map(s => {
+        const tip = [
+          `#${s.index} — ${s.state}`,
+          s.proxy_used ? `via ${s.proxy_used}` : null,
+          s.bytes_downloaded ? fmtBytes(s.bytes_downloaded) : null,
+        ].filter(Boolean).join(" · ");
+        return `<span class="seg-dot seg-${s.state}" title="${escHtml(tip)}"></span>`;
+      }).join("")}</div>`
     : `<span class="detail-empty">No segments yet.</span>`;
+
+  // Speed stats + sparkline
+  const history = jobSpeedHistory[jobId] || [];
+  const speedStatsHtml = _buildSpeedStats(jobId, history, totalSegBytes, job);
 
   // Proxy stats
   const proxyStatsHtml = _buildProxyStats(segments);
@@ -349,6 +400,7 @@ function _renderDetailContent(job, segments, logs, jobId) {
         <button class="btn-sm" onclick="closeDetail()">✕ Close</button>
       </div>
     </div>
+    ${speedStatsHtml}
     <div class="detail-body">
       <div class="detail-left">
         <div class="detail-section-title">Metadata</div>
@@ -416,9 +468,148 @@ function _buildProxyStats(segments) {
 }
 
 function fmtBytes(n) {
+  if (!n || n < 0) return "0 B";
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1048576).toFixed(1)} MB`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${(n / 1073741824).toFixed(2)} GB`;
+}
+
+function formatSpeed(bps) {
+  if (!bps || bps <= 0) return "—";
+  if (bps >= 1_048_576) return `${(bps / 1_048_576).toFixed(1)} MB/s`;
+  if (bps >= 1_024)     return `${(bps / 1_024).toFixed(0)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
+
+function fmtDuration(s) {
+  if (!s || s <= 0) return "—";
+  if (s < 60)  return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+// ── Speed stats + sparkline (detail drawer) ───────────────────────────────
+
+function _buildSpeedStats(jobId, history, totalSegBytes, job) {
+  const latest = history[history.length - 1];
+  const totalBytes = latest?.totalBytes ?? totalSegBytes;
+  const elapsedS   = latest?.elapsedS;
+  const curSpeed   = latest?.bps ?? 0;
+
+  // Derive elapsed from timestamps if not from WS
+  let elapsed = "—";
+  if (elapsedS) {
+    elapsed = fmtDuration(elapsedS);
+  } else if (job.started_at && job.ended_at) {
+    elapsed = fmtDuration((new Date(job.ended_at) - new Date(job.started_at)) / 1000);
+  } else if (job.started_at && job.status === "running") {
+    elapsed = fmtDuration((Date.now() - new Date(job.started_at)) / 1000);
+  }
+
+  // Average speed over whole job (from history or derived)
+  let avgSpeedHtml = "—";
+  if (history.length >= 2) {
+    const spanMs = history[history.length - 1].t - history[0].t;
+    if (spanMs > 0) {
+      const totalInHistory = history.reduce((a, h) => a + (h.totalBytes || 0), 0) / history.length;
+      avgSpeedHtml = formatSpeed(totalBytes / (spanMs / 1000));
+    }
+  } else if (totalBytes > 0 && elapsedS > 0) {
+    avgSpeedHtml = formatSpeed(totalBytes / elapsedS);
+  }
+
+  const statsHtml = `
+    <div class="speed-stats-row" id="speed-stats-${jobId}">
+      <div class="speed-stat">
+        <span class="speed-stat-label">Current Rate</span>
+        <span class="speed-stat-value">${formatSpeed(curSpeed)}</span>
+      </div>
+      <div class="speed-stat">
+        <span class="speed-stat-label">Avg Rate</span>
+        <span class="speed-stat-value">${avgSpeedHtml}</span>
+      </div>
+      <div class="speed-stat">
+        <span class="speed-stat-label">Downloaded</span>
+        <span class="speed-stat-value">${fmtBytes(totalBytes)}</span>
+      </div>
+      <div class="speed-stat">
+        <span class="speed-stat-label">Elapsed</span>
+        <span class="speed-stat-value">${elapsed}</span>
+      </div>
+    </div>`;
+
+  const chartHtml = `
+    <div class="speed-chart-wrap" id="speed-chart-${jobId}">
+      <div class="speed-chart-label">
+        <span>Download rate over time</span>
+        <span>${history.length > 0 ? `peak: ${formatSpeed(Math.max(...history.map(h => h.bps)))}` : ""}</span>
+      </div>
+      ${renderSparkline(history, jobId)}
+    </div>`;
+
+  return statsHtml + chartHtml;
+}
+
+function renderSparkline(history, jobId) {
+  const W = 500, H = 48, pad = 4;
+  if (history.length < 2) {
+    return `<svg class="sparkline" viewBox="0 0 ${W} ${H}">
+      <text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="var(--text-muted)" font-size="11">No data yet</text>
+    </svg>`;
+  }
+
+  const vals = history.map(h => h.bps);
+  const maxV = Math.max(...vals) || 1;
+
+  const pts = vals.map((v, i) => {
+    const x = pad + (i / (vals.length - 1)) * (W - pad * 2);
+    const y = pad + (1 - v / maxV) * (H - pad * 2);
+    return [x.toFixed(1), y.toFixed(1)];
+  });
+
+  const polyPts   = pts.map(p => p.join(",")).join(" ");
+  const areaFirst = `${pts[0][0]},${H - pad}`;
+  const areaLast  = `${pts[pts.length - 1][0]},${H - pad}`;
+  const areaPts   = `${areaFirst} ${polyPts} ${areaLast}`;
+  const gradId    = `sg-${jobId}`;
+
+  return `<svg class="sparkline" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.35"/>
+        <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <polygon points="${areaPts}" fill="url(#${gradId})"/>
+    <polyline points="${polyPts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function _liveUpdateDetailSpeed(jobId) {
+  const statsEl = document.getElementById(`speed-stats-${jobId}`);
+  const chartEl = document.getElementById(`speed-chart-${jobId}`);
+  const history = jobSpeedHistory[jobId] || [];
+  if (!statsEl && !chartEl) return;
+
+  const latest = history[history.length - 1];
+  if (!latest) return;
+
+  if (statsEl) {
+    const curSpeedEl = statsEl.querySelector(".speed-stat:nth-child(1) .speed-stat-value");
+    const totalEl    = statsEl.querySelector(".speed-stat:nth-child(3) .speed-stat-value");
+    const elapsedEl  = statsEl.querySelector(".speed-stat:nth-child(4) .speed-stat-value");
+    if (curSpeedEl) curSpeedEl.textContent = formatSpeed(latest.bps);
+    if (totalEl)    totalEl.textContent    = fmtBytes(latest.totalBytes);
+    if (elapsedEl && latest.elapsedS) elapsedEl.textContent = fmtDuration(latest.elapsedS);
+  }
+
+  if (chartEl && history.length >= 2) {
+    const labelEl = chartEl.querySelector(".speed-chart-label span:last-child");
+    if (labelEl) labelEl.textContent = `peak: ${formatSpeed(Math.max(...history.map(h => h.bps)))}`;
+    const svgEl = chartEl.querySelector("svg");
+    if (svgEl) svgEl.outerHTML = renderSparkline(history, jobId);
+  }
 }
 
 // ── Downloads ────────────────────────────────────────────────────────────
