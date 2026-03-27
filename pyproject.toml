@@ -17,7 +17,7 @@ dependencies = [
     "pydantic-settings==2.5.2",
     "httpx[http2]==0.27.2",
     "playwright==1.48.0",
-    "yt-dlp==2024.11.04",
+    "yt-dlp>=2026.3.17",
     "m3u8==3.5.0",
     "lxml==5.3.0",
     "isodate==0.6.1",

@@ -61,21 +61,28 @@ class Layer5YtDlp(BaseExtractor):
         except ImportError as e:
             raise LayerUnsupportedError(f"yt-dlp not available: {e}") from e
 
+        cfg = ctx.config or {}
         ydl_opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": False,
+            "nocheckcertificate": cfg.get("nocheckcertificate", False),
         }
+        if cfg.get("cookies_file"):
+            ydl_opts["cookiefile"] = cfg["cookies_file"]
+        if cfg.get("cookies_from_browser"):
+            ydl_opts["cookiesfrombrowser"] = (cfg["cookies_from_browser"],)
 
         loop = asyncio.get_event_loop()
         try:
             info = await loop.run_in_executor(None, _extract_sync, ydl_opts, url)
         except yt_dlp.utils.DownloadError as e:
             logger.debug("Layer5YtDlp: DownloadError for %s: %s", url, e)
-            return None
+            # Re-raise so the pipeline includes this in the error summary
+            raise
         except Exception as e:
             logger.debug("Layer5YtDlp: unexpected error for %s: %s", url, e)
-            return None
+            raise
 
         if info is None:
             return None

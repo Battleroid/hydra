@@ -64,7 +64,7 @@ class JobRunner:
                 pipeline = ExtractionPipeline(
                     plugins_dir=self._settings.hydra_plugins_dir
                 )
-                result = await pipeline.extract(job.url)
+                result = await pipeline.extract(job.url, config=job.config or {})
 
                 await job_repo.set_stream_info(
                     self.job_id,
