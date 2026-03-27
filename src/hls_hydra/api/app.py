@@ -21,12 +21,9 @@ logger = logging.getLogger(__name__)
 
 
 async def _bootstrap_proxies(proxy_mgr, settings) -> None:
-    """Load free proxies at startup. Runs as a background task so startup isn't blocked."""
+    """Load free proxies at startup then seed the watcher. Background task."""
     from hls_hydra.proxy.free_list import load_free_proxies
-    for source in filter(None, [
-        settings.proxy_free_list_url,
-        str(settings.proxy_free_list_file) if settings.proxy_free_list_file else None,
-    ]):
+    for source in settings.proxy_free_list_sources:
         try:
             n = await load_free_proxies(
                 source=source,
@@ -36,6 +33,8 @@ async def _bootstrap_proxies(proxy_mgr, settings) -> None:
             logger.info("Bootstrap: loaded %d proxy/proxies from %s", n, source)
         except Exception as exc:
             logger.warning("Bootstrap: failed to load proxies from %s: %s", source, exc)
+    # Seed watcher hashes AFTER loading so the first check doesn't re-trigger a reload
+    await proxy_mgr.seed_watcher()
 
 
 def create_app() -> FastAPI:
@@ -97,12 +96,18 @@ def create_app() -> FastAPI:
             seconds=settings.proxy_health_check_interval,
             job_id="proxy_health_check",
         )
+        if settings.proxy_free_list_sources and settings.proxy_free_list_watch_interval > 0:
+            scheduler.add_interval_job(
+                proxy_mgr.run_watcher,
+                seconds=settings.proxy_free_list_watch_interval,
+                job_id="proxy_list_watcher",
+            )
         await scheduler.start()
         app.state.scheduler = scheduler
         app.state.engine = engine
 
         # Bootstrap proxy pool from configured free list (non-blocking)
-        if settings.proxy_free_list_url or settings.proxy_free_list_file:
+        if settings.proxy_free_list_sources:
             import asyncio as _asyncio
             _asyncio.create_task(
                 _bootstrap_proxies(proxy_mgr, settings),

@@ -369,7 +369,8 @@ function applySettingsToForm(s) {
   setVal("set-min-healthy",    s.proxy_auto_spawn_min_healthy ?? "");
   setVal("set-soft",           s.proxy_budget_soft_limit ?? "");
   setVal("set-hard",           s.proxy_budget_hard_limit ?? "");
-  setVal("set-free-url",       s.proxy_free_list_url ?? "");
+  setVal("set-free-sources",   (s.proxy_free_list_sources || []).join("\n"));
+  setVal("set-watch-interval", s.proxy_free_list_watch_interval ?? "");
   setChecked("set-check-before-add", s.proxy_free_list_check_before_add);
   setVal("set-hc-interval",   s.proxy_health_check_interval ?? "");
   setVal("set-max-fail",       s.proxy_max_failures ?? "");
@@ -386,19 +387,23 @@ async function handleSaveSettings(event) {
   const providers = document.getElementById("set-providers").value
     .split(",").map(s => s.trim()).filter(Boolean);
 
+  const freeSources = document.getElementById("set-free-sources").value
+    .split("\n").map(s => s.trim()).filter(Boolean);
+
   const payload = {
-    proxy_source_preference:          getVal("set-source-pref"),
-    proxy_spawn_strategy:             getVal("set-strategy"),
-    proxy_auto_spawn_providers:       providers,
-    proxy_auto_spawn_region:          getVal("set-region") || undefined,
-    proxy_auto_spawn_count:           intOrUndef("set-count"),
-    proxy_auto_spawn_min_healthy:     intOrUndef("set-min-healthy"),
-    proxy_budget_soft_limit:          intOrUndef("set-soft"),
-    proxy_budget_hard_limit:          intOrUndef("set-hard"),
-    proxy_free_list_url:              getVal("set-free-url") || null,
-    proxy_free_list_check_before_add: getChecked("set-check-before-add"),
-    proxy_health_check_interval:      intOrUndef("set-hc-interval"),
-    proxy_max_failures:               intOrUndef("set-max-fail"),
+    proxy_source_preference:           getVal("set-source-pref"),
+    proxy_spawn_strategy:              getVal("set-strategy"),
+    proxy_auto_spawn_providers:        providers,
+    proxy_auto_spawn_region:           getVal("set-region") || undefined,
+    proxy_auto_spawn_count:            intOrUndef("set-count"),
+    proxy_auto_spawn_min_healthy:      intOrUndef("set-min-healthy"),
+    proxy_budget_soft_limit:           intOrUndef("set-soft"),
+    proxy_budget_hard_limit:           intOrUndef("set-hard"),
+    proxy_free_list_sources:           freeSources,
+    proxy_free_list_check_before_add:  getChecked("set-check-before-add"),
+    proxy_free_list_watch_interval:    intOrUndef("set-watch-interval"),
+    proxy_health_check_interval:       intOrUndef("set-hc-interval"),
+    proxy_max_failures:                intOrUndef("set-max-fail"),
   };
 
   // Strip undefined values

@@ -172,7 +172,7 @@ async def test_free_first_skips_cloud_when_free_proxies_suffice(session_factory)
         "proxy_auto_spawn_providers": ["digitalocean"],
         "proxy_auto_spawn_min_healthy": 1,
         "proxy_source_preference": "free_first",
-        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_sources": ["http://example.com/proxies.txt"],
         "proxy_free_list_check_before_add": False,
     })
 
@@ -198,7 +198,7 @@ async def test_free_first_falls_through_to_cloud_when_free_insufficient(session_
         "proxy_auto_spawn_providers": ["digitalocean"],
         "proxy_auto_spawn_min_healthy": 3,
         "proxy_source_preference": "free_first",
-        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_sources": ["http://example.com/proxies.txt"],
         "proxy_free_list_check_before_add": False,
         "proxy_budget_hard_limit": 0,
         "proxy_budget_soft_limit": 0,
@@ -224,7 +224,7 @@ async def test_cloud_first_skips_free_list(session_factory):
         "proxy_auto_spawn_providers": ["aws"],
         "proxy_auto_spawn_min_healthy": 1,
         "proxy_source_preference": "cloud_first",
-        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_sources": ["http://example.com/proxies.txt"],
         "proxy_budget_hard_limit": 0,
         "proxy_budget_soft_limit": 0,
     })
@@ -247,7 +247,7 @@ async def test_balanced_runs_both_concurrently(session_factory):
         "proxy_auto_spawn_providers": ["gcp"],
         "proxy_auto_spawn_min_healthy": 1,
         "proxy_source_preference": "balanced",
-        "proxy_free_list_url": "http://example.com/proxies.txt",
+        "proxy_free_list_sources": ["http://example.com/proxies.txt"],
         "proxy_budget_hard_limit": 0,
         "proxy_budget_soft_limit": 0,
     })

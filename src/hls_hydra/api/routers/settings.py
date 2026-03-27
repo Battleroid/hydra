@@ -23,8 +23,9 @@ class ProxySettings(BaseModel):
     proxy_auto_teardown: bool | None = None
     proxy_budget_soft_limit: int | None = None
     proxy_budget_hard_limit: int | None = None
-    proxy_free_list_url: str | None = None
+    proxy_free_list_sources: list[str] | None = None
     proxy_free_list_check_before_add: bool | None = None
+    proxy_free_list_watch_interval: int | None = None
     proxy_health_check_interval: int | None = None
     proxy_max_failures: int | None = None
 

@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 
@@ -71,9 +71,14 @@ def _flatten_yaml(data: dict) -> dict:
 
         if "free_list" in p:
             fl = p["free_list"]
-            if "url"              in fl: out["proxy_free_list_url"]              = fl["url"]
-            if "file"             in fl: out["proxy_free_list_file"]             = fl["file"]
-            if "check_before_add" in fl: out["proxy_free_list_check_before_add"] = fl["check_before_add"]
+            # sources: list, or legacy single url/file keys merged together
+            sources: list[str] = list(fl.get("sources") or [])
+            if "url"  in fl and fl["url"]  and fl["url"]  not in sources: sources.append(fl["url"])
+            if "file" in fl and fl["file"] and fl["file"] not in sources: sources.append(fl["file"])
+            if sources:
+                out["proxy_free_list_sources"] = sources
+            if "check_before_add"  in fl: out["proxy_free_list_check_before_add"]  = fl["check_before_add"]
+            if "watch_interval"    in fl: out["proxy_free_list_watch_interval"]    = fl["watch_interval"]
 
     # cloud:
     if "cloud" in data:
@@ -160,10 +165,11 @@ class Settings(BaseSettings):
     proxy_budget_soft_limit: int = 10
     proxy_budget_hard_limit: int = 20
 
-    # Free / public proxy list
-    proxy_free_list_url: str | None = None
-    proxy_free_list_file: Path | None = None
+    # Free / public proxy list — accepts multiple sources (URLs and/or file paths)
+    proxy_free_list_sources: list[str] = []
     proxy_free_list_check_before_add: bool = True
+    # How often (seconds) to check sources for changes and reload; 0 = disabled
+    proxy_free_list_watch_interval: int = 300
 
     # Source preference: free_first | cloud_first | balanced
     proxy_source_preference: str = "free_first"
@@ -188,6 +194,34 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Validators
     # ------------------------------------------------------------------
+
+    @field_validator("proxy_free_list_sources", mode="before")
+    @classmethod
+    def parse_free_list_sources(cls, v) -> list[str]:
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, list):
+                    return [s.strip() for s in parsed if s.strip()]
+            except (json.JSONDecodeError, ValueError):
+                pass
+            return [s.strip() for s in v.split(",") if s.strip()]
+        return v or []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _merge_legacy_free_list_env(cls, data: dict) -> dict:
+        """Accept old PROXY_FREE_LIST_URL / PROXY_FREE_LIST_FILE env vars for backwards compat."""
+        if not isinstance(data, dict):
+            return data
+        sources = list(data.get("proxy_free_list_sources") or [])
+        for key in ("proxy_free_list_url", "proxy_free_list_file"):
+            val = data.pop(key, None)
+            if val and str(val) not in sources:
+                sources.append(str(val))
+        if sources:
+            data["proxy_free_list_sources"] = sources
+        return data
 
     @field_validator("proxy_source_preference")
     @classmethod

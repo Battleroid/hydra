@@ -278,13 +278,23 @@
           </fieldset>
 
           <fieldset class="settings-group">
-            <legend>Free Proxy List</legend>
+            <legend>Free Proxy List Sources</legend>
+
+            <div class="field" style="margin-bottom:.75rem">
+              <label for="set-free-sources">
+                Sources <span class="hint">— one URL or file path per line; changes apply on next save</span>
+              </label>
+              <textarea id="set-free-sources" name="proxy_free_list_sources" rows="4"
+                placeholder="https://example.com/proxies.txt&#10;/etc/hydra/proxies.txt&#10;https://other-source.example.com/list.txt"></textarea>
+            </div>
 
             <div class="form-row wrap">
-              <div class="field flex-2">
-                <label for="set-free-url">Source URL</label>
-                <input id="set-free-url" name="proxy_free_list_url" type="url"
-                       placeholder="https://…/proxies.txt" />
+              <div class="field field-sm">
+                <label for="set-watch-interval">
+                  Watch interval (s) <span class="hint">0 = disabled</span>
+                </label>
+                <input id="set-watch-interval" name="proxy_free_list_watch_interval"
+                       type="number" min="0" />
               </div>
               <div class="field align-end">
                 <label class="checkbox-label">

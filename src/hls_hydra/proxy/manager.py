@@ -8,6 +8,7 @@ from hls_hydra.config import get_settings
 from hls_hydra.db.repositories.proxy_repo import ProxyRepository
 from hls_hydra.proxy.health import check_proxy, compute_health_score
 from hls_hydra.proxy.strategies import make_strategy
+from hls_hydra.proxy.watcher import ProxyListWatcher
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +23,8 @@ class ProxyManager:
         self._settings = get_settings()
         self._lock = asyncio.Lock()
         self._strategy = make_strategy(self._settings.proxy_spawn_strategy)
-        # Track per-provider active spawn counts in memory for strategy decisions
         self._provider_usage: dict[str, int] = {}
+        self._watcher = ProxyListWatcher()
 
     # ------------------------------------------------------------------
     # Basic CRUD
@@ -142,8 +143,7 @@ class ProxyManager:
         return proxies
 
     def _has_free_sources(self) -> bool:
-        s = self._settings
-        return bool(s.proxy_free_list_url or s.proxy_free_list_file)
+        return bool(self._settings.proxy_free_list_sources)
 
     async def auto_spawn_if_needed(self, reason: str = "") -> list:
         """
@@ -311,13 +311,12 @@ class ProxyManager:
     # ------------------------------------------------------------------
 
     async def _refresh_free_proxies(self) -> int:
-        """Load free proxies from configured URL or file. Returns count added."""
+        """Load free proxies from all configured sources. Returns total count added."""
         from hls_hydra.proxy.free_list import load_free_proxies
 
         settings = self._settings
         total = 0
-        for source in filter(None, [settings.proxy_free_list_url,
-                                     str(settings.proxy_free_list_file) if settings.proxy_free_list_file else None]):
+        for source in settings.proxy_free_list_sources:
             try:
                 n = await load_free_proxies(
                     source=source,
@@ -332,6 +331,14 @@ class ProxyManager:
     async def load_free_proxies_now(self) -> int:
         """Trigger an immediate free-proxy refresh. Returns the number of proxies added."""
         return await self._refresh_free_proxies()
+
+    async def seed_watcher(self) -> None:
+        """Prime the change-detection hashes from current source content. Call once at startup."""
+        await self._watcher.seed(self._settings.proxy_free_list_sources)
+
+    async def run_watcher(self) -> list[str]:
+        """Check all sources for changes; reload any that changed. Returns reloaded source list."""
+        return await self._watcher.check_all(self)
 
     def update_settings(self, **kwargs) -> None:
         """
@@ -360,9 +367,9 @@ class ProxyManager:
             "proxy_auto_teardown": s.proxy_auto_teardown,
             "proxy_budget_soft_limit": s.proxy_budget_soft_limit,
             "proxy_budget_hard_limit": s.proxy_budget_hard_limit,
-            "proxy_free_list_url": s.proxy_free_list_url,
-            "proxy_free_list_file": str(s.proxy_free_list_file) if s.proxy_free_list_file else None,
+            "proxy_free_list_sources": list(s.proxy_free_list_sources),
             "proxy_free_list_check_before_add": s.proxy_free_list_check_before_add,
+            "proxy_free_list_watch_interval": s.proxy_free_list_watch_interval,
             "proxy_health_check_interval": s.proxy_health_check_interval,
             "proxy_max_failures": s.proxy_max_failures,
         }

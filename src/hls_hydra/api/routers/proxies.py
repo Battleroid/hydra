@@ -140,11 +140,10 @@ async def load_free_proxies(mgr=Depends(get_proxy_manager)):
     if mgr is None:
         raise HTTPException(status_code=503, detail="Proxy manager not initialised")
     settings = mgr._settings
-    if not settings.proxy_free_list_url and not settings.proxy_free_list_file:
+    if not settings.proxy_free_list_sources:
         raise HTTPException(
             status_code=400,
-            detail="No free proxy list configured "
-                   "(set PROXY_FREE_LIST_URL or PROXY_FREE_LIST_FILE)",
+            detail="No free proxy list configured (set PROXY_FREE_LIST_SOURCES)",
         )
     added = await mgr.load_free_proxies_now()
     return {"added": added}

@@ -51,20 +51,37 @@ def test_budget_section():
     assert out["proxy_budget_hard_limit"] == 15
 
 
-def test_free_list_section():
+def test_free_list_section_sources():
+    data = {
+        "proxy": {
+            "free_list": {
+                "sources": ["http://example.com/proxies.txt", "/tmp/proxies.txt"],
+                "check_before_add": False,
+                "watch_interval": 120,
+            }
+        }
+    }
+    out = _flatten_yaml(data)
+    assert out["proxy_free_list_sources"] == ["http://example.com/proxies.txt", "/tmp/proxies.txt"]
+    assert out["proxy_free_list_check_before_add"] is False
+    assert out["proxy_free_list_watch_interval"] == 120
+
+
+def test_free_list_section_legacy_url_file():
+    """Legacy url/file keys are merged into sources list for backwards compat."""
     data = {
         "proxy": {
             "free_list": {
                 "url": "http://example.com/proxies.txt",
                 "file": "/tmp/proxies.txt",
-                "check_before_add": False,
+                "check_before_add": True,
             }
         }
     }
     out = _flatten_yaml(data)
-    assert out["proxy_free_list_url"] == "http://example.com/proxies.txt"
-    assert out["proxy_free_list_file"] == "/tmp/proxies.txt"
-    assert out["proxy_free_list_check_before_add"] is False
+    assert "http://example.com/proxies.txt" in out["proxy_free_list_sources"]
+    assert "/tmp/proxies.txt" in out["proxy_free_list_sources"]
+    assert out["proxy_free_list_check_before_add"] is True
 
 
 def test_cloud_section():

@@ -54,11 +54,15 @@ proxy:
     hard_limit: 20
 
   free_list:
-    # HTTP(S) URL or local file path; one ip:port per line
-    url: ""
-    file: ""
+    # List of sources — HTTP(S) URLs and/or local file paths (one ip:port per line).
+    # Legacy single-value keys (url/file) are also accepted for backwards compat.
+    sources:
+      - ""   # e.g. https://example.com/proxies.txt
+      - ""   # e.g. /etc/hydra/proxies.txt
     # Health-check each entry before adding to the pool
     check_before_add: true
+    # How often (seconds) to re-check sources for content changes; 0 = disabled
+    watch_interval: 300
 
 # ── Cloud provider credentials ─────────────────────────────────────────────
 
