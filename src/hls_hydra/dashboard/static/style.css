@@ -1,0 +1,170 @@
+/* HLS Hydra — dark theme stylesheet */
+
+:root {
+  /* Color palette */
+  --bg:            #0f1117;
+  --surface:       #181b24;
+  --surface-hover: #1e2130;
+  --border:        #2a2d3a;
+  --border-subtle: #1e2130;
+  --row-hover:     #1a1d28;
+
+  --text:          #e2e4ec;
+  --text-muted:    #6b7280;
+
+  --accent:        #6366f1;
+  --accent-dim:    #4f52c4;
+
+  /* Status badge colors */
+  --color-pending:   #9ca3af;
+  --color-running:   #60a5fa;
+  --color-done:      #34d399;
+  --color-failed:    #f87171;
+  --color-paused:    #fbbf24;
+  --color-cancelled: #6b7280;
+}
+
+/* ── Reset ─────────────────────────────────────────────────────────────── */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Base ──────────────────────────────────────────────────────────────── */
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+               "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ── Status badges ─────────────────────────────────────────────────────── */
+
+.badge {
+  display: inline-block;
+  padding: 0.18em 0.6em;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: lowercase;
+  border: 1px solid transparent;
+}
+
+.badge-pending {
+  color: var(--color-pending);
+  background: rgba(156, 163, 175, 0.12);
+  border-color: rgba(156, 163, 175, 0.25);
+}
+
+.badge-running {
+  color: var(--color-running);
+  background: rgba(96, 165, 250, 0.12);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+.badge-done {
+  color: var(--color-done);
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.badge-failed {
+  color: var(--color-failed);
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.badge-paused {
+  color: var(--color-paused);
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+.badge-cancelled {
+  color: var(--color-cancelled);
+  background: rgba(107, 114, 128, 0.12);
+  border-color: rgba(107, 114, 128, 0.25);
+}
+
+/* ── Table ─────────────────────────────────────────────────────────────── */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+thead tr {
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  white-space: nowrap;
+}
+
+td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+  font-size: 0.9rem;
+}
+
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--row-hover); }
+
+/* ── Log panel ─────────────────────────────────────────────────────────── */
+
+#log-panel {
+  font-family: "SF Mono", "Fira Code", "Cascadia Code", "Consolas",
+               "Liberation Mono", monospace;
+  font-size: 0.82rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  height: 180px;
+  overflow-y: auto;
+  line-height: 1.65;
+  scroll-behavior: smooth;
+}
+
+/* Scrollbar styling (webkit) */
+#log-panel::-webkit-scrollbar {
+  width: 6px;
+}
+#log-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+#log-panel::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+#log-panel::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+.log-line        { color: var(--text-muted); }
+.log-line.event  { color: var(--text); }
+.log-line.error  { color: var(--color-failed); }
+.log-line.success { color: var(--color-done); }
+
+/* ── Utility ───────────────────────────────────────────────────────────── */
+
+.text-muted { color: var(--text-muted); }
+.monospace  { font-family: monospace; }

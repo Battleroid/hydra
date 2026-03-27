@@ -1,0 +1,14 @@
+version: "3.9"
+services:
+  hydra:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - hydra_data:/data
+    env_file:
+      - .env
+    restart: unless-stopped
+
+volumes:
+  hydra_data:
