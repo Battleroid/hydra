@@ -6,8 +6,12 @@ services:
       - "8000:8000"
     volumes:
       - hydra_data:/data
-    env_file:
-      - .env
+      - ./videos:/videos
+      - ./previews:/previews
+      - ./config.yaml:/app/config.yaml:ro
+      - ./free.txt:/config/free.txt:ro
+    # env_file:
+    #   - .env
     restart: unless-stopped
 
 volumes:

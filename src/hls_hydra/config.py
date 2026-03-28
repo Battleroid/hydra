@@ -43,7 +43,7 @@ def _flatten_yaml(data: dict) -> dict:
     if "download" in data:
         pick(data["download"],
              "max_concurrent_segments", "segment_timeout_seconds",
-             "max_retries_per_segment", "output_dir")
+             "max_retries_per_segment", "output_dir", "previews_dir")
 
     # proxy:
     if "proxy" in data:

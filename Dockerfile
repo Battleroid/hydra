@@ -18,9 +18,9 @@ COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY src/ src/
 RUN playwright install chromium --with-deps 2>/dev/null || true
-RUN mkdir -p /data/jobs
+RUN mkdir -p /data /videos
 ENV DATABASE_URL=sqlite+aiosqlite:////data/hydra.db
-ENV OUTPUT_DIR=/data/jobs
+ENV OUTPUT_DIR=/videos
 VOLUME ["/data"]
 EXPOSE 8000
 CMD ["python", "-m", "hls_hydra"]
