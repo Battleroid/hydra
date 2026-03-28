@@ -911,6 +911,7 @@ async function loadSettings() {
 }
 
 function applySettingsToForm(s) {
+  setVal("set-output-template", s.output_template ?? "");
   setVal("set-source-pref",    s.proxy_source_preference);
   setVal("set-strategy",       s.proxy_spawn_strategy);
   setVal("set-providers",      (s.proxy_auto_spawn_providers || []).join(","));
@@ -941,6 +942,7 @@ async function handleSaveSettings(event) {
     .split("\n").map(s => s.trim()).filter(Boolean);
 
   const payload = {
+    output_template:                   getVal("set-output-template") || undefined,
     proxy_source_preference:           getVal("set-source-pref"),
     proxy_spawn_strategy:              getVal("set-strategy"),
     proxy_auto_spawn_providers:        providers,

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from hls_hydra.api.deps import get_proxy_manager
+from hls_hydra.config import get_settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -28,13 +29,17 @@ class ProxySettings(BaseModel):
     proxy_free_list_watch_interval: int | None = None
     proxy_health_check_interval: int | None = None
     proxy_max_failures: int | None = None
+    # Output settings
+    output_template: str | None = None
 
 
 @router.get("")
-async def get_settings(mgr=Depends(get_proxy_manager)):
+async def get_settings_endpoint(mgr=Depends(get_proxy_manager)):
     if mgr is None:
         raise HTTPException(status_code=503, detail="Proxy manager not initialised")
-    return mgr.get_proxy_settings()
+    data = mgr.get_proxy_settings()
+    data["output_template"] = get_settings().output_template
+    return data
 
 
 @router.patch("")
@@ -43,6 +48,10 @@ async def patch_settings(body: ProxySettings, mgr=Depends(get_proxy_manager)):
         raise HTTPException(status_code=503, detail="Proxy manager not initialised")
 
     updates = body.model_dump(exclude_none=True)
+
+    # Handle output_template separately (stored on app Settings, not proxy manager)
+    if "output_template" in updates:
+        get_settings().output_template = updates.pop("output_template")
 
     if "proxy_source_preference" in updates:
         val = updates["proxy_source_preference"]
@@ -60,12 +69,12 @@ async def patch_settings(body: ProxySettings, mgr=Depends(get_proxy_manager)):
                 detail=f"proxy_spawn_strategy must be one of {sorted(_SPAWN_STRATEGIES)}",
             )
 
-    if not updates:
-        return mgr.get_proxy_settings()
+    if updates:
+        try:
+            mgr.update_settings(**updates)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
 
-    try:
-        mgr.update_settings(**updates)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    return mgr.get_proxy_settings()
+    data = mgr.get_proxy_settings()
+    data["output_template"] = get_settings().output_template
+    return data

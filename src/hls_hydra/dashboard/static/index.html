@@ -360,6 +360,25 @@
           </fieldset>
 
           <fieldset class="settings-group">
+            <legend>Output</legend>
+
+            <div class="field">
+              <label for="set-output-template">
+                Output path template
+                <span class="hint">Relative to the output directory. Available tokens:
+                  <code>%(id)s</code> <code>%(title)s</code> <code>%(uploader)s</code>
+                  <code>%(domain)s</code> <code>%(ext)s</code> <code>%(date)s</code>
+                  <code>%(timestamp)s</code> <code>%(format)s</code>
+                </span>
+              </label>
+              <input id="set-output-template" name="output_template" type="text"
+                     placeholder="%(id)s/output.%(ext)s"
+                     autocomplete="off" spellcheck="false" />
+            </div>
+
+          </fieldset>
+
+          <fieldset class="settings-group">
             <legend>Health Checks</legend>
 
             <div class="form-row wrap">
