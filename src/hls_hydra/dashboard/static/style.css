@@ -495,6 +495,49 @@ tbody tr:hover { background: var(--row-hover); }
 .col-actions { width: 11rem; white-space: nowrap; }
 .col-health { width: 9rem; }
 
+/* ── Job stats tally bar ─────────────────────────────────────────────────── */
+
+.job-stats-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+.tally-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tally-pill.running  { color: var(--color-running);   border-color: var(--color-running);  background: rgba(96,165,250,.08); }
+.tally-pill.pending  { color: var(--text-muted);       border-color: var(--border); }
+.tally-pill.done     { color: var(--color-done);       border-color: var(--color-done);     background: rgba(52,211,153,.08); }
+.tally-pill.failed   { color: var(--color-failed);     border-color: var(--color-failed);   background: rgba(248,113,113,.08); }
+.tally-pill.paused   { color: var(--color-paused);     border-color: var(--color-paused);   background: rgba(251,191,36,.08); }
+
+/* ── Active job timer & stall warning ───────────────────────────────────── */
+
+.job-timer {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.1rem;
+}
+.stall-warning {
+  display: block;
+  font-size: 0.7rem;
+  margin-top: 0.05rem;
+}
+.stall-warning.idle     { color: var(--color-paused); }
+.stall-warning.stalled  { color: var(--color-failed); font-weight: 600; }
+
 /* ── Speed / rate display ─────────────────────────────────────────────────── */
 
 .speed-badge {

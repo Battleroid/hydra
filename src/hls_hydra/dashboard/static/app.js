@@ -6,6 +6,13 @@ const API = "/api/v1";
 // Per-job speed history: { jobId: [{t, bps, totalBytes, elapsedS}] }
 const jobSpeedHistory = {};
 
+// Per-job start times (ISO string from server) and last WS activity (Date.now())
+const jobStartTimes    = {};
+const jobLastActivity  = {};
+
+// 1-second tick to update running job timers and stall indicators
+setInterval(updateJobTimers, 1000);
+
 // ── Tab navigation ───────────────────────────────────────────────────────
 
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -56,8 +63,13 @@ function handleWsEvent(evt) {
   const { type, job_id, status, segments_done, total_segments, message, error, data } = evt;
   const d = data || {};
 
+  // Track activity timestamp for stall detection
+  if (job_id) jobLastActivity[job_id] = Date.now();
+
   if (type === "job_status") {
     appendLog(`[${shortId(job_id)}] status → ${status}`, "event");
+    // Record started_at when job begins running
+    if (status === "running" && !jobStartTimes[job_id]) jobStartTimes[job_id] = new Date().toISOString();
     updateJobRow(job_id, { status, segments_done, total_segments });
     // Refresh downloads tab automatically when a job finishes
     if (status === "done") {
@@ -100,6 +112,57 @@ function setWsStatus(connected) {
 // ── Job detail state ─────────────────────────────────────────────────────
 
 let openDetailId = null;
+
+// ── Job timers and tally ─────────────────────────────────────────────────
+
+function updateJobTimers() {
+  const now = Date.now();
+  document.querySelectorAll("tr[data-status='running'], tr[data-status='pending']").forEach(row => {
+    const id = row.id.replace("row-", "");
+    const timerEl = document.getElementById(`timer-${id}`);
+    const stallEl = document.getElementById(`stall-${id}`);
+
+    if (timerEl && jobStartTimes[id]) {
+      const elapsedMs = now - new Date(jobStartTimes[id]).getTime();
+      timerEl.textContent = fmtDuration(elapsedMs / 1000);
+    }
+
+    if (stallEl) {
+      const lastAct = jobLastActivity[id];
+      if (!lastAct) { stallEl.textContent = ""; stallEl.className = "stall-warning"; return; }
+      const idleSec = Math.floor((now - lastAct) / 1000);
+      if (idleSec >= 60) {
+        stallEl.textContent = "may be stalled";
+        stallEl.className = "stall-warning stalled";
+      } else if (idleSec >= 30) {
+        stallEl.textContent = `idle ${idleSec}s`;
+        stallEl.className = "stall-warning idle";
+      } else {
+        stallEl.textContent = "";
+        stallEl.className = "stall-warning";
+      }
+    }
+  });
+}
+
+function updateJobStatsTally() {
+  const bar = document.getElementById("job-stats-bar");
+  if (!bar) return;
+
+  const counts = {};
+  document.querySelectorAll("#jobs-tbody tr[data-status]").forEach(row => {
+    const s = row.dataset.status;
+    counts[s] = (counts[s] || 0) + 1;
+  });
+
+  const order   = ["running", "pending", "done", "failed", "paused", "cancelled"];
+  const icons   = { running: "▶", pending: "⧗", done: "✓", failed: "✗", paused: "⏸", cancelled: "⊘" };
+  const parts   = order
+    .filter(s => counts[s])
+    .map(s => `<span class="tally-pill ${s}">${icons[s]} ${counts[s]} ${s}</span>`);
+
+  bar.innerHTML = parts.join("");
+}
 
 // ── Jobs ─────────────────────────────────────────────────────────────────
 
@@ -156,10 +219,8 @@ async function handleBulkSubmit() {
         ${fail.length ? `<span style="color:var(--color-failed)">· ${fail.length} failed</span>` : ""}
       </div>${errHtml}`;
 
-    if (ok.length) {
-      textarea.value = "";
-      await loadJobs();
-    }
+    textarea.value = "";
+    await loadJobs();
   } catch (err) {
     resultEl.innerHTML = `<span class="error-inline">Import failed: ${escHtml(err.message)}</span>`;
   } finally {
@@ -239,6 +300,9 @@ async function deleteJob(id) {
     const vcard = document.getElementById(`vcard-${id}`);
     if (vcard) vcard.remove();
     delete jobSpeedHistory[id];
+    delete jobStartTimes[id];
+    delete jobLastActivity[id];
+    updateJobStatsTally();
   } catch (err) {
     appendLog(`Delete error: ${err.message}`, "error");
   }
@@ -249,9 +313,17 @@ function renderJobsTable(jobs) {
   if (!jobs || !jobs.length) {
     closeDetail();
     tbody.innerHTML = `<tr id="empty-row"><td colspan="6" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
+    updateJobStatsTally();
     return;
   }
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  // Seed start times for timer display
+  jobs.forEach(j => {
+    if ((j.status === "running" || j.status === "pending") && j.started_at) {
+      jobStartTimes[j.id] = j.started_at;
+    }
+  });
 
   // Preserve open detail across re-renders
   const savedDetailId   = openDetailId;
@@ -269,6 +341,8 @@ function renderJobsTable(jobs) {
       openDetailId = null; // job disappeared from list
     }
   }
+
+  updateJobStatsTally();
 }
 
 function buildJobRow(job) {
@@ -291,6 +365,11 @@ function buildJobRow(job) {
     ? `<span class="error-inline" title="${escHtml(job.error_msg)}">${escHtml(truncate(job.error_msg, 80))}</span>`
     : "";
 
+  // Active timer + stall indicator for running/pending jobs
+  const timerHtml = isRunning
+    ? `<span class="job-timer" id="timer-${job.id}"></span><span class="stall-warning" id="stall-${job.id}"></span>`
+    : "";
+
   const history = jobSpeedHistory[job.id] || [];
   const lastSample = history[history.length - 1];
   const rateHtml = lastSample
@@ -301,7 +380,7 @@ function buildJobRow(job) {
   <tr id="row-${job.id}" class="row-clickable" data-status="${job.status}" onclick="toggleDetail('${job.id}')">
     <td class="col-id" title="${job.id}">${shortId(job.id)}</td>
     <td class="col-url" title="${escHtml(job.url)}">${escHtml(truncate(job.url, 60))}</td>
-    <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}</td>
+    <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}${timerHtml}</td>
     <td class="col-rate" id="rate-${job.id}">${rateHtml}</td>
     <td class="col-created">${formatDate(job.created_at)}</td>
     <td class="col-actions">${pauseBtn}${cancelBtn}${deleteBtn}</td>
@@ -327,23 +406,32 @@ function updateJobRow(jobId, patch) {
   if (patch.status !== undefined) {
     row.dataset.status = patch.status;
     const sc = row.querySelector(".col-status");
+    const isPaused  = patch.status === "paused";
+    const isRunning = patch.status === "running" || patch.status === "pending";
+    const isDone    = ["done","failed","cancelled"].includes(patch.status);
     if (sc) {
       const progressEl = sc.querySelector(".progress-mini-wrap");
       const errorEl    = sc.querySelector(".error-inline");
+      const timerHtml  = isRunning
+        ? `<span class="job-timer" id="timer-${jobId}"></span><span class="stall-warning" id="stall-${jobId}"></span>`
+        : "";
       sc.innerHTML = statusBadge(patch.status)
         + (progressEl ? progressEl.outerHTML : "")
-        + (errorEl    ? errorEl.outerHTML    : "");
+        + (errorEl    ? errorEl.outerHTML    : "")
+        + timerHtml;
+    }
+    // Track start time when job enters running state
+    if (patch.status === "running" && !jobStartTimes[jobId]) {
+      jobStartTimes[jobId] = new Date().toISOString();
     }
     const ac = row.querySelector(".col-actions");
     if (ac) {
-      const isPaused  = patch.status === "paused";
-      const isRunning = patch.status === "running" || patch.status === "pending";
-      const isDone    = ["done","failed","cancelled"].includes(patch.status);
       ac.innerHTML =
         (isRunning || isPaused ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
         (!isDone ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button> ` : "") +
         `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${jobId}')">Delete</button>`;
     }
+    updateJobStatsTally();
   }
 
   if (patch.segments_done != null) {
