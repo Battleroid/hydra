@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import mimetypes
 import shutil
 import uuid
 from datetime import datetime
@@ -325,6 +326,26 @@ async def get_job_logs(
         LogEntryResponse(ts=log.ts, level=log.level, msg=log.msg)
         for log in logs
     ]
+
+
+@router.get("/{job_id}/stream")
+async def stream_job_file(
+    job_id: uuid.UUID,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    """Serve the output file inline for in-browser playback (supports range requests)."""
+    job = await mgr.get_job(job_id)
+    if job is None or not job.output_path:
+        raise HTTPException(status_code=404, detail="No output file for this job")
+    path = Path(job.output_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found on disk")
+    mime = mimetypes.guess_type(path.name)[0] or "video/mp4"
+    return FileResponse(
+        str(path),
+        media_type=mime,
+        headers={"Content-Disposition": f'inline; filename="{path.name}"'},
+    )
 
 
 @router.get("/{job_id}/download")

@@ -932,6 +932,29 @@ function _liveUpdateDetailSpeed(jobId) {
   }
 }
 
+// ── Media player ─────────────────────────────────────────────────────────
+
+function openPlayer(jobId, filename) {
+  const overlay = document.getElementById("media-player-overlay");
+  const video   = document.getElementById("media-player-video");
+  document.getElementById("media-player-title").textContent = filename;
+  video.src = `${API}/jobs/${jobId}/stream`;
+  overlay.style.display = "flex";
+  video.play().catch(() => {});
+}
+
+function closePlayer() {
+  const overlay = document.getElementById("media-player-overlay");
+  const video   = document.getElementById("media-player-video");
+  video.pause();
+  video.src = "";
+  overlay.style.display = "none";
+}
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closePlayer();
+});
+
 // ── Downloads ────────────────────────────────────────────────────────────
 
 const DL_PAGE_SIZE = 24;
@@ -987,6 +1010,7 @@ function buildVideoCard(job) {
     <div class="video-card-meta">${escHtml(filename)} · ${formatDate(job.ended_at)}</div>
     <div class="video-media-info" id="info-${job.id}"></div>
     <div class="video-card-actions">
+      <button class="btn-sm" onclick="openPlayer('${job.id}', '${escHtml(filename)}')">▶ Play</button>
       <a class="btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">Download</a>
       <button class="btn-sm danger" onclick="deleteJob('${job.id}')">Delete</button>
     </div>

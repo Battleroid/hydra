@@ -8,6 +8,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from hls_hydra.api import deps
 from hls_hydra.api.middleware import add_middleware
 from hls_hydra.api.routers import jobs, proxies, segments, settings, system
+from hls_hydra.api.routers.settings import apply_runtime_overrides
 from hls_hydra.api.ws.manager import ws_manager
 from hls_hydra.config import get_settings
 from hls_hydra.db.engine import make_engine, make_session_factory
@@ -80,6 +81,9 @@ def create_app() -> FastAPI:
 
         proxy_mgr = ProxyManager(session_factory=session_factory)
         deps.set_proxy_manager(proxy_mgr)
+
+        # Restore any settings changed at runtime in a previous session
+        apply_runtime_overrides()
 
         job_mgr = JobManager(
             session_factory=session_factory,

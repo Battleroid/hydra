@@ -455,6 +455,18 @@
 
   </main>
 
+  <!-- ── In-browser media player overlay ────────────────────────────── -->
+  <div id="media-player-overlay" class="player-overlay" style="display:none"
+       onclick="if(event.target===this)closePlayer()">
+    <div class="player-modal">
+      <div class="player-header">
+        <span id="media-player-title" class="player-title"></span>
+        <button class="player-close" onclick="closePlayer()" title="Close (Esc)">✕</button>
+      </div>
+      <video id="media-player-video" class="player-video" controls preload="metadata"></video>
+    </div>
+  </div>
+
   <script src="app.js"></script>
 </body>
 </html>
