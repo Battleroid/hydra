@@ -143,10 +143,10 @@ function updateJobTimers() {
       const lastAct = jobLastActivity[id];
       if (!lastAct) { stallEl.textContent = ""; stallEl.className = "stall-warning"; return; }
       const idleSec = Math.floor((now - lastAct) / 1000);
-      if (idleSec >= 60) {
+      if (idleSec >= 300) {
         stallEl.textContent = "may be stalled";
         stallEl.className = "stall-warning stalled";
-      } else if (idleSec >= 30) {
+      } else if (idleSec >= 120) {
         stallEl.textContent = `idle ${idleSec}s`;
         stallEl.className = "stall-warning idle";
       } else {
@@ -314,6 +314,7 @@ async function deleteJob(id) {
     delete jobSpeedHistory[id];
     delete jobStartTimes[id];
     delete jobLastActivity[id];
+    delete jobPhase[id];
     updateJobStatsTally();
   } catch (err) {
     appendLog(`Delete error: ${err.message}`, "error");
@@ -425,7 +426,7 @@ function updateJobRow(jobId, patch) {
       const progressEl = sc.querySelector(".progress-mini-wrap");
       const errorEl    = sc.querySelector(".error-inline");
       const timerHtml  = isRunning
-        ? `<span class="job-timer" id="timer-${jobId}"></span><span class="stall-warning" id="stall-${jobId}"></span>`
+        ? `<span class="job-phase" id="phase-${jobId}">${jobPhase[jobId] || ""}</span><span class="job-timer" id="timer-${jobId}"></span><span class="stall-warning" id="stall-${jobId}"></span>`
         : "";
       sc.innerHTML = statusBadge(patch.status)
         + (progressEl ? progressEl.outerHTML : "")
