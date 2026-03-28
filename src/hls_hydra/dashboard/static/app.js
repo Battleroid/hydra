@@ -7,9 +7,14 @@ const API = "/api/v1";
 const jobSpeedHistory = {};
 
 // Per-job start times (ISO string from server) and last WS activity (Date.now())
-const jobStartTimes    = {};
-const jobLastActivity  = {};
-const jobPhase = {};
+const jobStartTimes       = {};
+const jobLastActivity     = {};
+const jobPhase            = {};
+const jobDownloadStartTimes = {};   // set when phase=downloading begins
+
+// All jobs loaded from server; jobStatusFilter is the active tally-pill filter
+let allJobs = [];
+let jobStatusFilter = null;
 
 // 1-second tick to update running job timers and stall indicators
 setInterval(updateJobTimers, 1000);
@@ -105,6 +110,10 @@ function handleWsEvent(evt) {
     const phase = evt.phase || (evt.data && evt.data.phase);
     if (phase) {
       jobPhase[job_id] = phase;
+      // Record when the actual download step begins for the elapsed timer
+      if (phase === "downloading" && !jobDownloadStartTimes[job_id]) {
+        jobDownloadStartTimes[job_id] = Date.now();
+      }
       const phaseEl = document.getElementById(`phase-${job_id}`);
       if (phaseEl) phaseEl.textContent = phase;
     }
@@ -134,9 +143,13 @@ function updateJobTimers() {
     const timerEl = document.getElementById(`timer-${id}`);
     const stallEl = document.getElementById(`stall-${id}`);
 
-    if (timerEl && jobStartTimes[id]) {
-      const elapsedMs = now - new Date(jobStartTimes[id]).getTime();
-      timerEl.textContent = fmtDuration(elapsedMs / 1000);
+    if (timerEl) {
+      const dlStart = jobDownloadStartTimes[id];
+      if (dlStart) {
+        timerEl.textContent = "⬇ " + fmtDuration((now - dlStart) / 1000);
+      } else {
+        timerEl.textContent = ""; // phase label (extracting/parsing) shows instead
+      }
     }
 
     if (stallEl) {
@@ -162,18 +175,26 @@ function updateJobStatsTally() {
   if (!bar) return;
 
   const counts = {};
-  document.querySelectorAll("#jobs-tbody tr[data-status]").forEach(row => {
-    const s = row.dataset.status;
-    counts[s] = (counts[s] || 0) + 1;
-  });
+  allJobs.forEach(j => { counts[j.status] = (counts[j.status] || 0) + 1; });
 
-  const order   = ["running", "pending", "done", "failed", "paused", "cancelled"];
-  const icons   = { running: "▶", pending: "⧗", done: "✓", failed: "✗", paused: "⏸", cancelled: "⊘" };
-  const parts   = order
+  const order = ["running", "pending", "done", "failed", "paused", "cancelled"];
+  const icons  = { running: "▶", pending: "⧗", done: "✓", failed: "✗", paused: "⏸", cancelled: "⊘" };
+  const parts  = order
     .filter(s => counts[s])
-    .map(s => `<span class="tally-pill ${s}">${icons[s]} ${counts[s]} ${s}</span>`);
+    .map(s => {
+      const active = jobStatusFilter === s ? " active" : "";
+      return `<span class="tally-pill ${s}${active}" onclick="toggleJobFilter('${s}')" title="Filter by ${s}">${icons[s]} ${counts[s]} ${s}</span>`;
+    });
 
   bar.innerHTML = parts.join("");
+
+  const retryAllBtn = document.getElementById("retry-all-btn");
+  if (retryAllBtn) retryAllBtn.style.display = counts.failed ? "" : "none";
+}
+
+function toggleJobFilter(status) {
+  jobStatusFilter = (jobStatusFilter === status) ? null : status;
+  _renderFiltered();
 }
 
 // ── Jobs ─────────────────────────────────────────────────────────────────
@@ -311,6 +332,23 @@ async function retryJob(id) {
   }
 }
 
+async function retryAllFailed() {
+  const failed = allJobs.filter(j => j.status === "failed");
+  if (!failed.length) return;
+  if (!confirm(`Retry all ${failed.length} failed job(s)?`)) return;
+  const btn = document.getElementById("retry-all-btn");
+  if (btn) btn.disabled = true;
+  try {
+    await Promise.all(failed.map(j =>
+      apiFetch(`/jobs/${j.id}/retry`, { method: "POST" }).catch(() => {})
+    ));
+    appendLog(`Retried ${failed.length} failed job(s)`, "event");
+    await loadJobs();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function deleteJob(id) {
   if (!confirm(`Delete job ${shortId(id)} and all its files? This cannot be undone.`)) return;
   try {
@@ -325,6 +363,8 @@ async function deleteJob(id) {
     delete jobStartTimes[id];
     delete jobLastActivity[id];
     delete jobPhase[id];
+    delete jobDownloadStartTimes[id];
+    allJobs = allJobs.filter(j => j.id !== id);
     updateJobStatsTally();
   } catch (err) {
     appendLog(`Delete error: ${err.message}`, "error");
@@ -332,17 +372,30 @@ async function deleteJob(id) {
 }
 
 function renderJobsTable(jobs) {
+  allJobs = jobs || [];
+  _renderFiltered();
+}
+
+function _renderFiltered() {
   const tbody = document.getElementById("jobs-tbody");
-  if (!jobs || !jobs.length) {
+  const visible = jobStatusFilter
+    ? allJobs.filter(j => j.status === jobStatusFilter)
+    : allJobs;
+
+  if (!visible.length) {
     closeDetail();
-    tbody.innerHTML = `<tr id="empty-row"><td colspan="6" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>`;
+    const msg = jobStatusFilter
+      ? `No ${jobStatusFilter} jobs.`
+      : "No jobs yet. Submit a URL above to get started.";
+    tbody.innerHTML = `<tr id="empty-row"><td colspan="6" class="empty-cell">${escHtml(msg)}</td></tr>`;
     updateJobStatsTally();
     return;
   }
-  jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
-  // Seed start times for timer display
-  jobs.forEach(j => {
+  visible.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  // Seed start times
+  visible.forEach(j => {
     if ((j.status === "running" || j.status === "pending") && j.started_at) {
       jobStartTimes[j.id] = j.started_at;
     }
@@ -353,7 +406,7 @@ function renderJobsTable(jobs) {
   const savedDetailEl   = savedDetailId ? document.getElementById(`detail-${savedDetailId}`) : null;
   const savedDetailHtml = savedDetailEl ? savedDetailEl.outerHTML : null;
 
-  tbody.innerHTML = jobs.map(buildJobRow).join("");
+  tbody.innerHTML = visible.map(buildJobRow).join("");
 
   if (savedDetailId && savedDetailHtml) {
     const jobRow = document.getElementById(`row-${savedDetailId}`);
@@ -361,7 +414,7 @@ function renderJobsTable(jobs) {
       jobRow.classList.add("row-expanded");
       jobRow.insertAdjacentHTML("afterend", savedDetailHtml);
     } else {
-      openDetailId = null; // job disappeared from list
+      openDetailId = null;
     }
   }
 
@@ -1057,6 +1110,31 @@ async function loadFreeProxies() {
 
 // ── Settings ─────────────────────────────────────────────────────────────
 
+const _TEMPLATE_SAMPLE = {
+  id: "a1b2c3d4", title: "Example Video", uploader: "Channel Name",
+  domain: "example.com", ext: "mp4", format: "hls",
+};
+
+function updateTemplatePreview() {
+  const input = document.getElementById("set-output-template");
+  const el    = document.getElementById("template-preview-val");
+  if (!input || !el) return;
+  const tmpl = input.value || "%(id)s/output.%(ext)s";
+  const today = new Date();
+  const dateStr = today.toISOString().slice(0, 10).replace(/-/g, "");
+  const ts = Math.floor(today.getTime() / 1000);
+  const preview = tmpl
+    .replace(/%\(id\)s/g,        _TEMPLATE_SAMPLE.id)
+    .replace(/%\(title\)s/g,     _TEMPLATE_SAMPLE.title)
+    .replace(/%\(uploader\)s/g,  _TEMPLATE_SAMPLE.uploader)
+    .replace(/%\(domain\)s/g,    _TEMPLATE_SAMPLE.domain)
+    .replace(/%\(ext\)s/g,       _TEMPLATE_SAMPLE.ext)
+    .replace(/%\(format\)s/g,    _TEMPLATE_SAMPLE.format)
+    .replace(/%\(date\)s/g,      dateStr)
+    .replace(/%\(timestamp\)s/g, ts);
+  el.textContent = preview;
+}
+
 async function loadSettings() {
   try {
     const s = await apiFetch("/settings");
@@ -1068,6 +1146,7 @@ async function loadSettings() {
 
 function applySettingsToForm(s) {
   setVal("set-output-template", s.output_template ?? "");
+  updateTemplatePreview();
   setVal("set-source-pref",    s.proxy_source_preference);
   setVal("set-strategy",       s.proxy_spawn_strategy);
   setVal("set-providers",      (s.proxy_auto_spawn_providers || []).join(","));

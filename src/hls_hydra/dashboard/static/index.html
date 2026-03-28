@@ -80,6 +80,7 @@
         <div class="card-header">
           <h2>Jobs</h2>
           <div id="job-stats-bar" class="job-stats-bar"></div>
+          <button id="retry-all-btn" class="btn-sm" style="display:none" onclick="retryAllFailed()">Retry All Failed</button>
           <button class="btn-sm" onclick="loadJobs()">Refresh</button>
         </div>
         <div class="table-wrap">
@@ -372,7 +373,9 @@
               </label>
               <input id="set-output-template" name="output_template" type="text"
                      placeholder="%(id)s/output.%(ext)s"
-                     autocomplete="off" spellcheck="false" />
+                     autocomplete="off" spellcheck="false"
+                     oninput="updateTemplatePreview()" />
+              <div class="template-preview">Preview: <code id="template-preview-val"></code></div>
             </div>
 
           </fieldset>
