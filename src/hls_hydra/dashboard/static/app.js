@@ -103,6 +103,70 @@ let openDetailId = null;
 
 // ── Jobs ─────────────────────────────────────────────────────────────────
 
+function setSubmitMode(mode) {
+  document.querySelectorAll(".submit-tab").forEach(t => t.classList.toggle("active", t.dataset.mode === mode));
+  document.getElementById("mode-single").style.display = mode === "single" ? "" : "none";
+  document.getElementById("mode-bulk").style.display   = mode === "bulk"   ? "" : "none";
+}
+
+function handleBulkFileLoad(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => { document.getElementById("bulk-urls").value = e.target.result; };
+  reader.readAsText(file);
+  event.target.value = ""; // reset so the same file can be re-loaded
+}
+
+async function handleBulkSubmit() {
+  const textarea  = document.getElementById("bulk-urls");
+  const resultEl  = document.getElementById("bulk-result");
+  const importBtn = textarea.closest("#mode-bulk").querySelector(".btn-primary");
+
+  const urls = textarea.value
+    .split("\n")
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith("#"));
+
+  if (!urls.length) {
+    resultEl.innerHTML = `<span class="error-inline">No URLs found.</span>`;
+    return;
+  }
+
+  importBtn.disabled = true;
+  resultEl.innerHTML = `<span style="color:var(--text-muted)">Queuing ${urls.length} URL(s)…</span>`;
+
+  try {
+    const results = await apiFetch("/jobs/batch", {
+      method: "POST",
+      body: JSON.stringify({ urls }),
+    });
+
+    const ok   = results.filter(r => r.job_id);
+    const fail = results.filter(r => r.error);
+    const errHtml = fail.length
+      ? `<details class="bulk-errors"><summary>${fail.length} failed</summary>${
+          fail.map(r => `<div class="bulk-error-row"><code>${escHtml(r.url)}</code><span>${escHtml(r.error)}</span></div>`).join("")
+        }</details>`
+      : "";
+
+    resultEl.innerHTML = `
+      <div class="bulk-result-summary">
+        <span style="color:var(--color-done)">✓ ${ok.length} job(s) queued</span>
+        ${fail.length ? `<span style="color:var(--color-failed)">· ${fail.length} failed</span>` : ""}
+      </div>${errHtml}`;
+
+    if (ok.length) {
+      textarea.value = "";
+      await loadJobs();
+    }
+  } catch (err) {
+    resultEl.innerHTML = `<span class="error-inline">Import failed: ${escHtml(err.message)}</span>`;
+  } finally {
+    importBtn.disabled = false;
+  }
+}
+
 async function handleSubmit(event) {
   event.preventDefault();
   const url = document.getElementById("url-input").value.trim();

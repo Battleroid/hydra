@@ -33,20 +33,47 @@
     <!-- ═══════════════════════════════ JOBS TAB ═════════════════════════ -->
     <div id="tab-jobs" class="tab-panel active">
 
-      <div class="card">
-        <h2>New Rip</h2>
-        <form id="submit-form" onsubmit="handleSubmit(event)">
-          <input
-            id="url-input"
-            type="url"
-            placeholder="https://example.com/video — paste a page URL, not a stream URL"
-            required
-            autocomplete="off"
+      <div class="card submit-card">
+        <div class="submit-tabs">
+          <button class="submit-tab active" data-mode="single" onclick="setSubmitMode('single')">Single URL</button>
+          <button class="submit-tab" data-mode="bulk" onclick="setSubmitMode('bulk')">Bulk Import</button>
+        </div>
+
+        <!-- Single URL mode -->
+        <div id="mode-single">
+          <form id="submit-form" onsubmit="handleSubmit(event)">
+            <input
+              id="url-input"
+              type="url"
+              placeholder="https://example.com/video — paste a page URL, not a stream URL"
+              required
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="submit-btn" type="submit">Rip</button>
+          </form>
+          <div id="form-error" class="field-error"></div>
+        </div>
+
+        <!-- Bulk import mode -->
+        <div id="mode-bulk" style="display:none">
+          <p class="hint" style="margin-bottom:.6rem">One URL per line. Lines starting with <code>#</code> are treated as comments.</p>
+          <textarea
+            id="bulk-urls"
+            rows="6"
+            placeholder="https://example.com/video1&#10;https://example.com/video2&#10;# this line is a comment"
             spellcheck="false"
-          />
-          <button id="submit-btn" type="submit">Rip</button>
-        </form>
-        <div id="form-error" class="field-error"></div>
+          ></textarea>
+          <div class="bulk-actions">
+            <label class="btn-sm bulk-file-label">
+              Load from file
+              <input id="bulk-file-input" type="file" accept=".txt,text/plain" onchange="handleBulkFileLoad(event)" />
+            </label>
+            <button class="btn-sm" onclick="document.getElementById('bulk-urls').value=''">Clear</button>
+            <button class="btn-primary" onclick="handleBulkSubmit()">Import All</button>
+          </div>
+          <div id="bulk-result"></div>
+        </div>
       </div>
 
       <div class="card">

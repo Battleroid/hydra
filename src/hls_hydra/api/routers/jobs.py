@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +28,15 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 class CreateJobRequest(BaseModel):
     url: str  # page URL to rip (not a stream URL)
+
+class BatchJobRequest(BaseModel):
+    urls: list[str]
+    config: dict[str, Any] = {}
+
+class BatchJobResult(BaseModel):
+    url: str
+    job_id: str | None = None
+    error: str | None = None
     config: dict[str, Any] = {}
 
 
@@ -85,6 +94,60 @@ async def create_job(
 ):
     job = await mgr.create_job(url=body.url, config=body.config)
     return JobResponse.from_orm(job)
+
+
+def _parse_url_lines(text: str) -> list[str]:
+    """Extract non-empty, non-comment lines from a block of text."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+async def _create_and_start_batch(
+    urls: list[str], config: dict, mgr: JobManager
+) -> list[BatchJobResult]:
+    results: list[BatchJobResult] = []
+    for url in urls:
+        try:
+            job = await mgr.create_job(url=url, config=config)
+            await mgr.start_job(job.id)
+            results.append(BatchJobResult(url=url, job_id=str(job.id)))
+        except Exception as exc:
+            results.append(BatchJobResult(url=url, error=str(exc)))
+    return results
+
+
+@router.post("/batch", response_model=list[BatchJobResult], status_code=status.HTTP_201_CREATED)
+async def batch_create_jobs(
+    body: BatchJobRequest,
+    mgr: JobManager = Depends(get_job_manager),
+):
+    """Create and start multiple jobs from a JSON list of URLs."""
+    urls = [u.strip() for u in body.urls if u.strip()]
+    if not urls:
+        raise HTTPException(status_code=400, detail="No URLs provided")
+    return await _create_and_start_batch(urls, body.config, mgr)
+
+
+@router.post("/import", response_model=list[BatchJobResult], status_code=status.HTTP_201_CREATED)
+async def import_jobs_from_file(
+    file: UploadFile = File(...),
+    config: str = Form("{}"),
+    mgr: JobManager = Depends(get_job_manager),
+):
+    """Create and start jobs from an uploaded text file (one URL per line, # for comments)."""
+    import json as _json
+    content = await file.read()
+    try:
+        parsed_config = _json.loads(config)
+    except Exception:
+        parsed_config = {}
+    urls = _parse_url_lines(content.decode("utf-8", errors="ignore"))
+    if not urls:
+        raise HTTPException(status_code=400, detail="No URLs found in file")
+    return await _create_and_start_batch(urls, parsed_config, mgr)
 
 
 @router.get("", response_model=list[JobResponse])
