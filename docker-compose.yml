@@ -6,7 +6,7 @@ services:
       - "8000:8000"
     volumes:
       - hydra_data:/data
-      - ./videos:/videos
+      - /home/cweed/private/videos:/videos
       - ./previews:/previews
       - ./config.yaml:/app/config.yaml:ro
       - ./free.txt:/config/free.txt:ro
