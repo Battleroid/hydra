@@ -15,6 +15,8 @@ const jobDownloadStartTimes = {};   // set when phase=downloading begins
 // All jobs loaded from server; jobStatusFilter is the active tally-pill filter
 let allJobs = [];
 let jobStatusFilter = null;
+let jobsPage = 0;
+const JOBS_PAGE_SIZE = 50;
 
 // 1-second tick to update running job timers and stall indicators
 setInterval(updateJobTimers, 1000);
@@ -194,6 +196,7 @@ function updateJobStatsTally() {
 
 function toggleJobFilter(status) {
   jobStatusFilter = (jobStatusFilter === status) ? null : status;
+  jobsPage = 0;
   _renderFiltered();
 }
 
@@ -292,9 +295,10 @@ async function submitJob(url) {
   }
 }
 
-async function loadJobs() {
+async function loadJobs(page) {
+  if (page !== undefined) jobsPage = page;
   try {
-    const jobs = await apiFetch("/jobs");
+    const jobs = await apiFetch("/jobs?limit=500");
     renderJobsTable(jobs);
   } catch (err) {
     appendLog(`Failed to load jobs: ${err.message}`, "error");
@@ -378,24 +382,31 @@ function renderJobsTable(jobs) {
 
 function _renderFiltered() {
   const tbody = document.getElementById("jobs-tbody");
-  const visible = jobStatusFilter
+  const filtered = jobStatusFilter
     ? allJobs.filter(j => j.status === jobStatusFilter)
     : allJobs;
 
-  if (!visible.length) {
+  filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  // Clamp page to valid range
+  const totalPages = Math.max(1, Math.ceil(filtered.length / JOBS_PAGE_SIZE));
+  if (jobsPage >= totalPages) jobsPage = totalPages - 1;
+
+  const page = filtered.slice(jobsPage * JOBS_PAGE_SIZE, (jobsPage + 1) * JOBS_PAGE_SIZE);
+
+  if (!page.length) {
     closeDetail();
     const msg = jobStatusFilter
       ? `No ${jobStatusFilter} jobs.`
       : "No jobs yet. Submit a URL above to get started.";
     tbody.innerHTML = `<tr id="empty-row"><td colspan="6" class="empty-cell">${escHtml(msg)}</td></tr>`;
+    _renderJobsPagination(filtered.length, totalPages);
     updateJobStatsTally();
     return;
   }
 
-  visible.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-
   // Seed start times
-  visible.forEach(j => {
+  page.forEach(j => {
     if ((j.status === "running" || j.status === "pending") && j.started_at) {
       jobStartTimes[j.id] = j.started_at;
     }
@@ -406,7 +417,7 @@ function _renderFiltered() {
   const savedDetailEl   = savedDetailId ? document.getElementById(`detail-${savedDetailId}`) : null;
   const savedDetailHtml = savedDetailEl ? savedDetailEl.outerHTML : null;
 
-  tbody.innerHTML = visible.map(buildJobRow).join("");
+  tbody.innerHTML = page.map(buildJobRow).join("");
 
   if (savedDetailId && savedDetailHtml) {
     const jobRow = document.getElementById(`row-${savedDetailId}`);
@@ -418,7 +429,20 @@ function _renderFiltered() {
     }
   }
 
+  _renderJobsPagination(filtered.length, totalPages);
   updateJobStatsTally();
+}
+
+function _renderJobsPagination(total, totalPages) {
+  const bar = document.getElementById("jobs-pagination");
+  if (!bar) return;
+  if (totalPages <= 1) { bar.innerHTML = ""; return; }
+  const showing = `${jobsPage * JOBS_PAGE_SIZE + 1}–${Math.min((jobsPage + 1) * JOBS_PAGE_SIZE, total)} of ${total}`;
+  bar.innerHTML = `
+    <button class="btn-sm" onclick="loadJobs(${jobsPage - 1})" ${jobsPage === 0 ? "disabled" : ""}>← Prev</button>
+    <span class="page-label">${showing}</span>
+    <button class="btn-sm" onclick="loadJobs(${jobsPage + 1})" ${jobsPage >= totalPages - 1 ? "disabled" : ""}>Next →</button>
+  `;
 }
 
 function buildJobRow(job) {
