@@ -29,16 +29,19 @@ class ProxySettings(BaseModel):
     proxy_free_list_watch_interval: int | None = None
     proxy_health_check_interval: int | None = None
     proxy_max_failures: int | None = None
-    # Output settings
+    # Output / download behaviour
     output_template: str | None = None
+    force_proxy: bool | None = None
 
 
 @router.get("")
 async def get_settings_endpoint(mgr=Depends(get_proxy_manager)):
     if mgr is None:
         raise HTTPException(status_code=503, detail="Proxy manager not initialised")
+    s = get_settings()
     data = mgr.get_proxy_settings()
-    data["output_template"] = get_settings().output_template
+    data["output_template"] = s.output_template
+    data["force_proxy"] = s.force_proxy
     return data
 
 
@@ -49,9 +52,12 @@ async def patch_settings(body: ProxySettings, mgr=Depends(get_proxy_manager)):
 
     updates = body.model_dump(exclude_none=True)
 
-    # Handle output_template separately (stored on app Settings, not proxy manager)
+    # Handle settings stored on app Settings singleton (not proxy manager)
+    s = get_settings()
     if "output_template" in updates:
-        get_settings().output_template = updates.pop("output_template")
+        s.output_template = updates.pop("output_template")
+    if "force_proxy" in updates:
+        s.force_proxy = updates.pop("force_proxy")
 
     if "proxy_source_preference" in updates:
         val = updates["proxy_source_preference"]
@@ -75,6 +81,8 @@ async def patch_settings(body: ProxySettings, mgr=Depends(get_proxy_manager)):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
 
+    s = get_settings()
     data = mgr.get_proxy_settings()
-    data["output_template"] = get_settings().output_template
+    data["output_template"] = s.output_template
+    data["force_proxy"] = s.force_proxy
     return data

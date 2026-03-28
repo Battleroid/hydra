@@ -44,7 +44,7 @@ def _flatten_yaml(data: dict) -> dict:
         pick(data["download"],
              "max_concurrent_segments", "segment_timeout_seconds",
              "max_retries_per_segment", "output_dir", "previews_dir",
-             "extraction_timeout_seconds")
+             "extraction_timeout_seconds", "force_proxy")
 
     # proxy:
     if "proxy" in data:
@@ -156,6 +156,8 @@ class Settings(BaseSettings):
     # Job execution timeouts and watchdog
     extraction_timeout_seconds: int = 300    # max time for extract+parse phase
     job_watchdog_interval_seconds: int = 60  # how often watchdog runs (seconds)
+    # Force all downloads through the proxy pool (including direct/signed URLs)
+    force_proxy: bool = False
     # yt-dlp-style output path template, relative to output_dir.
     # Tokens: %(id)s %(title)s %(uploader)s %(domain)s %(ext)s %(date)s %(timestamp)s %(format)s
     output_template: str = "%(id)s/output.%(ext)s"

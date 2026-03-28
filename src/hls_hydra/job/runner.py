@@ -275,18 +275,19 @@ class JobRunner:
                 )
 
         try:
-            # Direct (non-segmented) downloads must not go through a proxy:
-            # the signed URL is IP-bound and will 403 from a different IP.
+            # Direct (non-segmented) downloads: signed URLs are usually IP-bound
+            # and will 403 via a proxy — unless the user explicitly forces proxy use.
             is_direct = stream_format == StreamFormat.UNKNOWN
+            force_proxy = settings.force_proxy
 
-            # For direct downloads, prefer aria2c (multi-connection, faster).
-            if is_direct and len(pending_segments) == 1 and aria2_dl.is_available():
+            # For direct downloads, prefer aria2c — but not when forcing proxy.
+            if is_direct and not force_proxy and len(pending_segments) == 1 and aria2_dl.is_available():
                 await self._download_with_aria2(
                     pending_segments[0], total_segments, headers, verify_ssl
                 )
                 return
 
-            proxy_urls = [] if is_direct else await self._get_proxy_urls()
+            proxy_urls = [] if (is_direct and not force_proxy) else await self._get_proxy_urls()
             tracker = ProgressTracker(str(self.job_id), total_segments)
             tracker.on_update(self._make_progress_callback(tracker))
 

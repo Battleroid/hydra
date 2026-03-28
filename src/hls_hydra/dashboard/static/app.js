@@ -79,6 +79,8 @@ function handleWsEvent(evt) {
     // Record started_at when job begins running
     if (status === "running" && !jobStartTimes[job_id]) jobStartTimes[job_id] = new Date().toISOString();
     updateJobRow(job_id, { status, segments_done, total_segments });
+    if (status === "done")   playJobSound("done");
+    if (status === "failed") playJobSound("failed");
     // Refresh downloads tab automatically when a job finishes (stay on page 0)
     if (status === "done") {
       const panel = document.getElementById("tab-downloads");
@@ -125,6 +127,44 @@ function handleWsEvent(evt) {
   } else if (message) {
     appendLog(message, "event");
   }
+}
+
+// ── Notification sounds ──────────────────────────────────────────────────
+
+let _audioCtx = null;
+function _getAudioCtx() {
+  if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return _audioCtx;
+}
+
+function playJobSound(type) {
+  try {
+    const ctx = _getAudioCtx();
+    if (type === "done") {
+      // Two short ascending tones
+      [[440, 0], [660, 0.18]].forEach(([freq, delay]) => {
+        const osc  = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.type = "sine"; osc.frequency.value = freq;
+        const t = ctx.currentTime + delay;
+        gain.gain.setValueAtTime(0.25, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.start(t); osc.stop(t + 0.18);
+      });
+    } else if (type === "failed") {
+      // Single descending tone
+      const osc  = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(420, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(200, ctx.currentTime + 0.35);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+      osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 0.35);
+    }
+  } catch (_) { /* AudioContext unavailable */ }
 }
 
 function setWsStatus(connected) {
@@ -1170,6 +1210,7 @@ async function loadSettings() {
 
 function applySettingsToForm(s) {
   setVal("set-output-template", s.output_template ?? "");
+  setChecked("set-force-proxy", s.force_proxy ?? false);
   updateTemplatePreview();
   setVal("set-source-pref",    s.proxy_source_preference);
   setVal("set-strategy",       s.proxy_spawn_strategy);
@@ -1202,6 +1243,7 @@ async function handleSaveSettings(event) {
 
   const payload = {
     output_template:                   getVal("set-output-template") || undefined,
+    force_proxy:                       getChecked("set-force-proxy"),
     proxy_source_preference:           getVal("set-source-pref"),
     proxy_spawn_strategy:              getVal("set-strategy"),
     proxy_auto_spawn_providers:        providers,
