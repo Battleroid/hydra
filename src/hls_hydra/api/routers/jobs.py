@@ -30,6 +30,7 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 class CreateJobRequest(BaseModel):
     url: str  # page URL to rip (not a stream URL)
+    config: dict[str, Any] = {}
 
 class BatchJobRequest(BaseModel):
     urls: list[str]
