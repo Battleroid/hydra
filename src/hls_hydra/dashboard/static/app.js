@@ -59,6 +59,11 @@ function handleWsEvent(evt) {
   if (type === "job_status") {
     appendLog(`[${shortId(job_id)}] status → ${status}`, "event");
     updateJobRow(job_id, { status, segments_done, total_segments });
+    // Refresh downloads tab automatically when a job finishes
+    if (status === "done") {
+      const panel = document.getElementById("tab-downloads");
+      if (panel && panel.classList.contains("active")) loadDownloads();
+    }
   } else if (type === "segment_done") {
     // Record speed sample
     if (d.job_speed_bps != null) {
@@ -151,11 +156,27 @@ async function pauseJob(id) {
 async function cancelJob(id) {
   if (!confirm(`Cancel job ${shortId(id)}?`)) return;
   try {
-    await apiFetch(`/jobs/${id}`, { method: "DELETE" });
+    await apiFetch(`/jobs/${id}/cancel`, { method: "POST" });
     appendLog(`Cancelled job ${shortId(id)}`, "event");
     await loadJobs();
   } catch (err) {
     appendLog(`Cancel error: ${err.message}`, "error");
+  }
+}
+
+async function deleteJob(id) {
+  if (!confirm(`Delete job ${shortId(id)} and all its files? This cannot be undone.`)) return;
+  try {
+    await apiFetch(`/jobs/${id}`, { method: "DELETE" });
+    appendLog(`Deleted job ${shortId(id)}`, "event");
+    if (openDetailId === id) closeDetail();
+    const row = document.getElementById(`row-${id}`);
+    if (row) row.remove();
+    const vcard = document.getElementById(`vcard-${id}`);
+    if (vcard) vcard.remove();
+    delete jobSpeedHistory[id];
+  } catch (err) {
+    appendLog(`Delete error: ${err.message}`, "error");
   }
 }
 
@@ -195,8 +216,9 @@ function buildJobRow(job) {
     ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
     : "";
   const cancelBtn = !isDone
-    ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${job.id}')">Cancel</button>`
+    ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${job.id}')">Cancel</button> `
     : "";
+  const deleteBtn = `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${job.id}')">Delete</button>`;
 
   const progressHtml = job.segments_done != null
     ? buildMiniProgress(job.segments_done, job.total_segments)
@@ -218,7 +240,7 @@ function buildJobRow(job) {
     <td class="col-status">${statusBadge(job.status)}${progressHtml}${errorHtml}</td>
     <td class="col-rate" id="rate-${job.id}">${rateHtml}</td>
     <td class="col-created">${formatDate(job.created_at)}</td>
-    <td class="col-actions">${pauseBtn}${cancelBtn}</td>
+    <td class="col-actions">${pauseBtn}${cancelBtn}${deleteBtn}</td>
   </tr>`.trim();
 }
 
@@ -255,7 +277,8 @@ function updateJobRow(jobId, patch) {
       const isDone    = ["done","failed","cancelled"].includes(patch.status);
       ac.innerHTML =
         (isRunning || isPaused ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
-        (!isDone ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button>` : "");
+        (!isDone ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button> ` : "") +
+        `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${jobId}')">Delete</button>`;
     }
   }
 
@@ -397,6 +420,7 @@ function _renderDetailContent(job, segments, logs, jobId) {
       <div class="detail-header-actions">
         ${downloadBtn}
         <button class="btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
+        <button class="btn-sm danger" onclick="deleteJob('${jobId}')">Delete</button>
         <button class="btn-sm" onclick="closeDetail()">✕ Close</button>
       </div>
     </div>
@@ -616,7 +640,7 @@ function _liveUpdateDetailSpeed(jobId) {
 
 async function loadDownloads() {
   try {
-    const jobs = await apiFetch("/jobs?status_filter=done&limit=100");
+    const jobs = await apiFetch("/jobs?status_filter=done&limit=500");
     renderDownloadsGrid(jobs || []);
   } catch (err) {
     appendLog(`Failed to load downloads: ${err.message}`, "error");
@@ -625,7 +649,7 @@ async function loadDownloads() {
 
 function renderDownloadsGrid(jobs) {
   const grid = document.getElementById("downloads-grid");
-  const done = (jobs || []).filter(j => j.output_path);
+  const done = (jobs || []).filter(j => j.status === "done");
   if (!done.length) {
     grid.innerHTML = `<p class="detail-empty">No completed downloads yet.</p>`;
     return;
@@ -647,6 +671,7 @@ function buildVideoCard(job) {
     <div class="video-card-meta">${escHtml(filename)} · ${formatDate(job.ended_at)}</div>
     <div class="video-card-actions">
       <a class="btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">Download</a>
+      <button class="btn-sm danger" onclick="deleteJob('${job.id}')">Delete</button>
     </div>
   </div>
 </div>`.trim();

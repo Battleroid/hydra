@@ -419,7 +419,7 @@ tbody tr:hover { background: var(--row-hover); }
 .col-status { width: 10rem; }
 .col-rate   { width: 8rem; white-space: nowrap; }
 .col-created { width: 10rem; font-size: 0.85rem; color: var(--text-muted); }
-.col-actions { width: 9rem; }
+.col-actions { width: 11rem; white-space: nowrap; }
 .col-health { width: 9rem; }
 
 /* ── Speed / rate display ─────────────────────────────────────────────────── */
@@ -720,8 +720,10 @@ tr[data-status="paused"] .progress-mini-fill { background: var(--color-paused); 
 
 .detail-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
   margin-bottom: 0.85rem;
   font-size: 0.82rem;
   color: var(--text-muted);
@@ -729,6 +731,7 @@ tr[data-status="paused"] .progress-mini-fill { background: var(--color-paused); 
 
 .detail-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
@@ -917,8 +920,16 @@ tr[data-status="paused"] .progress-mini-fill { background: var(--color-paused); 
   .col-actions { white-space: nowrap; }
 
   /* Detail panel uses full width */
-  .detail-panel { margin-left: 0; border-left-width: 2px; }
+  .detail-panel { margin-left: 0; border-left-width: 2px; padding: 0.75rem; }
   .detail-meta-key { flex: 0 0 4.5rem; }
+
+  /* Speed stats wrap tighter */
+  .speed-stats-row { gap: 0.75rem; }
+  .speed-stat-value { font-size: 0.85rem; }
+  .speed-chart-wrap { padding: 0.3rem 0.4rem; }
+
+  /* Proxy table scrollable */
+  .proxy-stats-wrap { overflow-x: auto; }
 }
 
 @media (max-width: 420px) {

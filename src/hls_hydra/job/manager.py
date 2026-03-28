@@ -64,6 +64,14 @@ class JobManager:
             await repo.update_status(job_id, JobStatus.FAILED)
             await session.commit()
 
+    async def delete_job(self, job_id: uuid.UUID) -> bool:
+        """Cancel any running task then delete the job record from the DB."""
+        task = self._running.pop(job_id, None)
+        if task and not task.done():
+            task.cancel()
+        async with self._session_factory() as session:
+            return await JobRepo(session).delete(job_id)
+
     async def get_job(self, job_id: uuid.UUID) -> Job | None:
         async with self._session_factory() as session:
             return await JobRepo(session).get(job_id)

@@ -1,6 +1,7 @@
 """Job CRUD and lifecycle endpoints."""
 from __future__ import annotations
 import logging
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -125,12 +126,41 @@ async def pause_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager
     await mgr.pause_job(job_id)
 
 
-@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{job_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Cancel a running job (marks it failed, keeps the record)."""
     job = await mgr.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     await mgr.cancel_job(job_id)
+
+
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Cancel if running, delete the DB record, and remove all associated files."""
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    output_path = job.output_path
+    await mgr.delete_job(job_id)
+
+    cfg = get_settings()
+
+    # Remove output file (may sit outside the job dir when using custom templates)
+    if output_path:
+        try:
+            Path(output_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # Remove job working directory (segments, concat.txt, staged output, …)
+    job_dir = cfg.output_dir / str(job_id)
+    if job_dir.exists():
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+    # Remove preview GIF
+    (cfg.previews_dir / f"{job_id}.gif").unlink(missing_ok=True)
 
 
 @router.get("/{job_id}/segments", response_model=list[SegmentResponse])
