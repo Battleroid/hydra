@@ -99,3 +99,48 @@ class JobManager:
             await session.commit()
             if count:
                 logger.warning("Reset %d stale segments from previous crash", count)
+
+    async def watchdog(self) -> None:
+        """Periodic: fail orphaned running jobs; heartbeat healthy ones."""
+        try:
+            async with self._session_factory() as session:
+                running_jobs = await JobRepo(session).list_by_status(
+                    JobStatus.RUNNING.value, limit=100
+                )
+
+            for job in running_jobs:
+                task = self._running.get(job.id)
+                if task is None or task.done():
+                    logger.warning(
+                        "Watchdog: orphaned job %s (no live task) — marking failed", job.id
+                    )
+                    async with self._session_factory() as session:
+                        repo = JobRepo(session)
+                        await repo.set_error(
+                            job.id,
+                            "Job task disappeared unexpectedly; watchdog recovered it",
+                        )
+                        await repo.update_status(job.id, JobStatus.FAILED.value)
+                        await session.commit()
+                    await self._broadcast({
+                        "type": "job_status",
+                        "job_id": str(job.id),
+                        "status": "failed",
+                        "error": "Watchdog: orphaned job recovered",
+                    })
+                else:
+                    # Healthy — emit heartbeat so UI stall timers reset
+                    await self._broadcast({
+                        "type": "job_health",
+                        "job_id": str(job.id),
+                        "status": "running",
+                    })
+        except Exception as exc:
+            logger.warning("Watchdog error: %s", exc)
+
+    async def _broadcast(self, event: dict) -> None:
+        if self._ws_broadcast:
+            try:
+                await self._ws_broadcast(event)
+            except Exception:
+                pass

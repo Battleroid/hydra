@@ -77,7 +77,20 @@ class JobRunner:
                 pipeline = ExtractionPipeline(
                     plugins_dir=self._settings.hydra_plugins_dir
                 )
-                result = await pipeline.extract(job.url, config=job.config or {})
+                await self._broadcast({
+                    "type": "job_progress",
+                    "job_id": str(self.job_id),
+                    "phase": "extracting",
+                })
+                try:
+                    result = await asyncio.wait_for(
+                        pipeline.extract(job.url, config=job.config or {}),
+                        timeout=self._settings.extraction_timeout_seconds,
+                    )
+                except asyncio.TimeoutError:
+                    raise RuntimeError(
+                        f"Extraction timed out after {self._settings.extraction_timeout_seconds}s"
+                    )
 
                 await job_repo.set_stream_info(
                     self.job_id,
@@ -91,6 +104,12 @@ class JobRunner:
                     f"({result.extractor_name}): {result.stream_url}"
                 )
                 await session.commit()
+
+                await self._broadcast({
+                    "type": "job_progress",
+                    "job_id": str(self.job_id),
+                    "phase": "parsing",
+                })
 
                 # Step 2: Parse segments
                 segments_info = await self._parse_segments(result)
@@ -141,6 +160,12 @@ class JobRunner:
                 return
 
         # Step 5: Download (outside the session context)
+        await self._broadcast({
+            "type": "job_progress",
+            "job_id": str(self.job_id),
+            "phase": "downloading",
+            "total_segments": len(pending),
+        })
         try:
             await self._download(
                 pending, total, result.headers,
@@ -160,6 +185,11 @@ class JobRunner:
 
         # Step 6: Assemble
         try:
+            await self._broadcast({
+                "type": "job_progress",
+                "job_id": str(self.job_id),
+                "phase": "assembling",
+            })
             # assemble() writes to output_dir/job_id/output.{ext} (staging area)
             staged_path = await assemble(str(self.job_id), self._settings.output_dir)
 

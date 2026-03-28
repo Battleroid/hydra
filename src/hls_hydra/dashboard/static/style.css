@@ -537,6 +537,13 @@ tbody tr:hover { background: var(--row-hover); }
 }
 .stall-warning.idle     { color: var(--color-paused); }
 .stall-warning.stalled  { color: var(--color-failed); font-weight: 600; }
+.job-phase {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.1rem;
+  font-style: italic;
+}
 
 /* ── Speed / rate display ─────────────────────────────────────────────────── */
 

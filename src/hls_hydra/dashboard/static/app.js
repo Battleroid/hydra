@@ -9,6 +9,7 @@ const jobSpeedHistory = {};
 // Per-job start times (ISO string from server) and last WS activity (Date.now())
 const jobStartTimes    = {};
 const jobLastActivity  = {};
+const jobPhase = {};
 
 // 1-second tick to update running job timers and stall indicators
 setInterval(updateJobTimers, 1000);
@@ -96,6 +97,17 @@ function handleWsEvent(evt) {
     });
     // Live-update open detail drawer
     if (openDetailId === job_id) _liveUpdateDetailSpeed(job_id);
+  } else if (type === "job_health") {
+    // Watchdog heartbeat — reset stall clock, job is alive
+    jobLastActivity[job_id] = Date.now();
+  } else if (type === "job_progress") {
+    jobLastActivity[job_id] = Date.now();
+    const phase = evt.phase || (evt.data && evt.data.phase);
+    if (phase) {
+      jobPhase[job_id] = phase;
+      const phaseEl = document.getElementById(`phase-${job_id}`);
+      if (phaseEl) phaseEl.textContent = phase;
+    }
   } else if (type === "error") {
     appendLog(`[${shortId(job_id)}] ERROR: ${error || message}`, "error");
     updateJobRow(job_id, { status: "failed" });
@@ -367,7 +379,7 @@ function buildJobRow(job) {
 
   // Active timer + stall indicator for running/pending jobs
   const timerHtml = isRunning
-    ? `<span class="job-timer" id="timer-${job.id}"></span><span class="stall-warning" id="stall-${job.id}"></span>`
+    ? `<span class="job-phase" id="phase-${job.id}">${jobPhase[job.id] || ""}</span><span class="job-timer" id="timer-${job.id}"></span><span class="stall-warning" id="stall-${job.id}"></span>`
     : "";
 
   const history = jobSpeedHistory[job.id] || [];

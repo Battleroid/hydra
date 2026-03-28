@@ -107,6 +107,13 @@ class JobRepo:
         job.output_path = output_path
         await self._session.commit()
 
+    async def list_by_status(self, status: str, limit: int = 100) -> list[Job]:
+        """List jobs with a specific status."""
+        result = await self._session.execute(
+            select(Job).where(Job.status == status).order_by(Job.created_at.desc()).limit(limit)
+        )
+        return list(result.scalars().all())
+
     async def set_drm_protected(self, job_id: uuid.UUID) -> None:
         """Mark a job as DRM-protected."""
         job = await self.get(job_id)

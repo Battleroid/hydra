@@ -43,7 +43,8 @@ def _flatten_yaml(data: dict) -> dict:
     if "download" in data:
         pick(data["download"],
              "max_concurrent_segments", "segment_timeout_seconds",
-             "max_retries_per_segment", "output_dir", "previews_dir")
+             "max_retries_per_segment", "output_dir", "previews_dir",
+             "extraction_timeout_seconds")
 
     # proxy:
     if "proxy" in data:
@@ -79,6 +80,12 @@ def _flatten_yaml(data: dict) -> dict:
                 out["proxy_free_list_sources"] = sources
             if "check_before_add"  in fl: out["proxy_free_list_check_before_add"]  = fl["check_before_add"]
             if "watch_interval"    in fl: out["proxy_free_list_watch_interval"]    = fl["watch_interval"]
+
+    # jobs:
+    if "jobs" in data:
+        pick(data["jobs"],
+             "watchdog_interval_seconds",
+             prefix="job_")
 
     # cloud:
     if "cloud" in data:
@@ -146,6 +153,9 @@ class Settings(BaseSettings):
     max_retries_per_segment: int = 5
     output_dir: Path = Path("./data/jobs")
     previews_dir: Path = Path("./data/previews")
+    # Job execution timeouts and watchdog
+    extraction_timeout_seconds: int = 300    # max time for extract+parse phase
+    job_watchdog_interval_seconds: int = 60  # how often watchdog runs (seconds)
     # yt-dlp-style output path template, relative to output_dir.
     # Tokens: %(id)s %(title)s %(uploader)s %(domain)s %(ext)s %(date)s %(timestamp)s %(format)s
     output_template: str = "%(id)s/output.%(ext)s"

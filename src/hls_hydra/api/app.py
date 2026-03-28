@@ -102,6 +102,11 @@ def create_app() -> FastAPI:
                 seconds=cfg.proxy_free_list_watch_interval,
                 job_id="proxy_list_watcher",
             )
+        scheduler.add_interval_job(
+            job_mgr.watchdog,
+            seconds=cfg.job_watchdog_interval_seconds,
+            job_id="job_watchdog",
+        )
         await scheduler.start()
         app.state.scheduler = scheduler
         app.state.engine = engine
