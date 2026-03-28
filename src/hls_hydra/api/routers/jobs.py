@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hls_hydra.api.deps import get_db, get_job_manager
 from hls_hydra.config import get_settings
+from hls_hydra.downloader import gif as gif_gen
 from hls_hydra.db.models import JobStatus
 from hls_hydra.db.repositories.log_repo import LogRepo
 from hls_hydra.db.repositories.segment_repo import SegmentRepo
@@ -219,11 +220,19 @@ async def download_job_file(
 
 @router.get("/{job_id}/preview")
 async def get_job_preview(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
-    """Serve the pre-generated GIF preview from previews_dir/{job_id}.gif."""
+    """Return the GIF preview, generating it on-demand if not already cached."""
     job = await mgr.get_job(job_id)
-    if job is None or job.status != "done":
-        raise HTTPException(status_code=404, detail="No completed job found")
-    preview_path = get_settings().previews_dir / f"{job_id}.gif"
+    if job is None or job.status != "done" or not job.output_path:
+        raise HTTPException(status_code=404, detail="No completed output for this job")
+    output_path = Path(job.output_path)
+    if not output_path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found on disk")
+    cfg = get_settings()
+    preview_path = cfg.previews_dir / f"{job_id}.gif"
     if not preview_path.exists():
-        raise HTTPException(status_code=404, detail="Preview not yet available")
+        try:
+            await gif_gen.generate(output_path, preview_path)
+        except Exception as exc:
+            logger.warning("On-demand preview failed for %s: %s", job_id, exc)
+            raise HTTPException(status_code=500, detail=f"Preview generation failed: {exc}")
     return FileResponse(str(preview_path), media_type="image/gif")
