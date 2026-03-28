@@ -82,6 +82,19 @@ class SegmentRepo:
         )
         await self._session.commit()
 
+    async def reset_for_retry(self, job_id: uuid.UUID) -> int:
+        """Reset all non-done segments for a job back to pending (for retry)."""
+        result = await self._session.execute(
+            update(Segment)
+            .where(
+                Segment.job_id == job_id,
+                Segment.state != SegmentState.DONE.value,
+            )
+            .values(state=SegmentState.PENDING.value, retries=0)
+        )
+        await self._session.commit()
+        return result.rowcount if result.rowcount is not None else 0
+
     async def reset_stale_segments(self) -> int:
         """Reset segments stuck in 'downloading' state back to 'pending'.
 

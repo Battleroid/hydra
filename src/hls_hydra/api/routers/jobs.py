@@ -1,5 +1,7 @@
 """Job CRUD and lifecycle endpoints."""
 from __future__ import annotations
+import asyncio
+import json
 import logging
 import shutil
 import uuid
@@ -157,9 +159,7 @@ async def list_jobs(
     status_filter: str | None = None,
     mgr: JobManager = Depends(get_job_manager),
 ):
-    jobs = await mgr.list_jobs(limit=limit, offset=offset)
-    if status_filter:
-        jobs = [j for j in jobs if j.status == status_filter]
+    jobs = await mgr.list_jobs(limit=limit, offset=offset, status=status_filter)
     return [JobResponse.from_orm(j) for j in jobs]
 
 
@@ -225,6 +225,71 @@ async def delete_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manage
 
     # Remove preview GIF
     (cfg.previews_dir / f"{job_id}.gif").unlink(missing_ok=True)
+
+
+@router.post("/{job_id}/retry", response_model=JobResponse)
+async def retry_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Reset a failed job and restart it."""
+    try:
+        job = await mgr.retry_job(job_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return JobResponse.from_orm(job)
+
+
+def _parse_fps(fps_str: str) -> float | None:
+    try:
+        if "/" in fps_str:
+            num, den = fps_str.split("/", 1)
+            return round(int(num) / int(den), 2) if int(den) else None
+        return round(float(fps_str), 2)
+    except Exception:
+        return None
+
+
+@router.get("/{job_id}/media-info")
+async def get_job_media_info(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Return ffprobe metadata for the job's output file."""
+    job = await mgr.get_job(job_id)
+    if job is None or not job.output_path:
+        raise HTTPException(status_code=404, detail="No output file for this job")
+    path = Path(job.output_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found on disk")
+
+    info: dict[str, Any] = {"file_size": path.stat().st_size}
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "quiet", "-print_format", "json",
+            "-show_streams", "-show_format", str(path),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        if proc.returncode == 0:
+            data = json.loads(stdout)
+            fmt = data.get("format", {})
+            if fmt.get("duration"):
+                info["duration"] = float(fmt["duration"])
+            if fmt.get("bit_rate"):
+                info["bitrate"] = int(fmt["bit_rate"])
+            for stream in data.get("streams", []):
+                if stream.get("codec_type") == "video" and "video_codec" not in info:
+                    info["video_codec"] = stream.get("codec_name")
+                    info["width"] = stream.get("width")
+                    info["height"] = stream.get("height")
+                    fps = _parse_fps(stream.get("r_frame_rate", ""))
+                    if fps:
+                        info["fps"] = fps
+                elif stream.get("codec_type") == "audio" and "audio_codec" not in info:
+                    info["audio_codec"] = stream.get("codec_name")
+    except Exception as exc:
+        logger.warning("media-info ffprobe failed for %s: %s", job_id, exc)
+
+    return info
 
 
 @router.get("/{job_id}/segments", response_model=list[SegmentResponse])

@@ -76,9 +76,25 @@ class JobManager:
         async with self._session_factory() as session:
             return await JobRepo(session).get(job_id)
 
-    async def list_jobs(self, limit: int = 50, offset: int = 0) -> list[Job]:
+    async def list_jobs(self, limit: int = 50, offset: int = 0, status: str | None = None) -> list[Job]:
         async with self._session_factory() as session:
-            return await JobRepo(session).list(limit=limit, offset=offset)
+            return await JobRepo(session).list(limit=limit, offset=offset, status=status)
+
+    async def retry_job(self, job_id: uuid.UUID) -> Job:
+        """Reset a failed job and restart it from scratch."""
+        async with self._session_factory() as session:
+            repo = JobRepo(session)
+            job = await repo.get(job_id)
+            if job is None:
+                raise ValueError(f"Job {job_id} not found")
+            from hls_hydra.db.repositories.segment_repo import SegmentRepo
+            await SegmentRepo(session).reset_for_retry(job_id)
+            job.error_msg = None
+            await repo.update_status(job_id, "pending")
+            await session.commit()
+            await session.refresh(job)
+        self._launch_runner(job_id)
+        return job
 
     def _launch_runner(self, job_id: uuid.UUID) -> None:
         runner = JobRunner(

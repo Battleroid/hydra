@@ -36,11 +36,12 @@ class JobRepo:
         result = await self._session.execute(select(Job).where(Job.id == job_id))
         return result.scalar_one_or_none()
 
-    async def list(self, limit: int = 100, offset: int = 0) -> list[Job]:
-        """List jobs with pagination."""
-        result = await self._session.execute(
-            select(Job).order_by(Job.created_at.desc()).limit(limit).offset(offset)
-        )
+    async def list(self, limit: int = 100, offset: int = 0, status: str | None = None) -> list[Job]:
+        """List jobs with pagination, optionally filtered by status."""
+        q = select(Job).order_by(Job.created_at.desc()).limit(limit).offset(offset)
+        if status:
+            q = q.where(Job.status == status)
+        result = await self._session.execute(q)
         return list(result.scalars().all())
 
     async def update_status(

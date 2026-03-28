@@ -1158,6 +1158,37 @@ tr[data-status="paused"] .progress-mini-fill { background: var(--color-paused); 
   text-align: center;
 }
 
+.video-media-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin-top: 0.25rem;
+}
+
+.media-info-line {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Downloads pagination ─────────────────────────────────────────────────── */
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.page-label {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── Proxy stats table (inside job detail drawer) ────────────────────────── */
 
 .proxy-stats-wrap { margin-top: 0.5rem; }
