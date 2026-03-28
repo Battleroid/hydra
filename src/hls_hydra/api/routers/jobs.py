@@ -344,7 +344,10 @@ async def stream_job_file(
     return FileResponse(
         str(path),
         media_type=mime,
-        headers={"Content-Disposition": f'inline; filename="{path.name}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{path.name}"',
+            "Accept-Ranges": "bytes",
+        },
     )
 
 

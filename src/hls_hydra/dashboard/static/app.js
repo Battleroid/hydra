@@ -18,6 +18,18 @@ let jobStatusFilter = null;
 let jobsPage = 0;
 const JOBS_PAGE_SIZE = 50;
 
+// Throttle per-job segment_done DOM updates: at most once per 300 ms
+const _segThrottleLast    = {};   // jobId → last DOM update timestamp
+const _segThrottleTimer   = {};   // jobId → pending setTimeout id
+const _segThrottlePending = {};   // jobId → latest patch to apply
+
+// Debounce tally updates: merge rapid bursts into a single repaint
+let _tallyTimer = null;
+function debouncedUpdateTally() {
+  clearTimeout(_tallyTimer);
+  _tallyTimer = setTimeout(updateJobStatsTally, 150);
+}
+
 // 1-second tick to update running job timers and stall indicators
 setInterval(updateJobTimers, 1000);
 
@@ -98,7 +110,7 @@ function handleWsEvent(evt) {
       });
       if (jobSpeedHistory[job_id].length > 80) jobSpeedHistory[job_id].shift();
     }
-    updateJobRow(job_id, {
+    throttledUpdateJobRow(job_id, {
       segments_done: segments_done ?? d.pct,
       total_segments: total_segments ?? 100,
       job_speed_bps: d.job_speed_bps,
@@ -542,9 +554,44 @@ function buildMiniProgress(done, total) {
   </div>`.trim();
 }
 
+function throttledUpdateJobRow(jobId, patch) {
+  const now  = Date.now();
+  const last = _segThrottleLast[jobId] || 0;
+  const wait = 300 - (now - last);
+
+  if (wait <= 0) {
+    // Enough time has passed — update immediately
+    _segThrottleLast[jobId] = now;
+    delete _segThrottlePending[jobId];
+    updateJobRow(jobId, patch);
+  } else {
+    // Coalesce into a single deferred update
+    _segThrottlePending[jobId] = patch;
+    if (!_segThrottleTimer[jobId]) {
+      _segThrottleTimer[jobId] = setTimeout(() => {
+        delete _segThrottleTimer[jobId];
+        _segThrottleLast[jobId] = Date.now();
+        const p = _segThrottlePending[jobId];
+        delete _segThrottlePending[jobId];
+        if (p) updateJobRow(jobId, p);
+      }, wait);
+    }
+  }
+}
+
 function updateJobRow(jobId, patch) {
+  // Always sync allJobs in memory so tally stays accurate even for off-page rows
+  const jobIdx = allJobs.findIndex(j => j.id === jobId);
+  if (patch.status !== undefined && jobIdx !== -1) {
+    allJobs[jobIdx] = { ...allJobs[jobIdx], status: patch.status };
+  }
+
   const row = document.getElementById(`row-${jobId}`);
-  if (!row) { loadJobs(); return; }
+  if (!row) {
+    // Row is on a different page — update tally only, no table rebuild
+    if (patch.status !== undefined) debouncedUpdateTally();
+    return;
+  }
 
   if (patch.status !== undefined) {
     row.dataset.status = patch.status;
@@ -575,7 +622,7 @@ function updateJobRow(jobId, patch) {
         (patch.status === "failed" ? `<button class="btn-sm" onclick="event.stopPropagation();retryJob('${jobId}')">Retry</button> ` : "") +
         `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${jobId}')">Delete</button>`;
     }
-    updateJobStatsTally();
+    debouncedUpdateTally();
   }
 
   if (patch.segments_done != null) {
