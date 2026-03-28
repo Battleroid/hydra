@@ -69,3 +69,9 @@ data/
 .DS_Store
 .AppleDouble
 .LSOverride
+
+# Deployment-specific (local overrides — do not commit)
+config.yaml
+free.txt
+videos/
+previews/

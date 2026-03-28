@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 echo "==> Pulling latest..."
-git pull
+git pull --rebase
 
 echo "==> Cleaning up stale containers..."
 # Remove any containers with old naming schemes that would block the start
