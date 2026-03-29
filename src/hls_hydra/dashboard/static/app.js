@@ -62,6 +62,8 @@ function wsConnect() {
     appendLog("WebSocket connected.", "success");
     clearTimeout(wsReconnectTimer);
     wsReconnectTimer = null;
+    // Reconcile state on (re)connect — we may have missed events
+    loadJobs();
   });
 
   ws.addEventListener("close", () => {
@@ -133,6 +135,37 @@ function handleWsEvent(evt) {
       const phaseEl = document.getElementById(`phase-${job_id}`);
       if (phaseEl) phaseEl.textContent = phase;
     }
+  } else if (type === "job_created") {
+    // A new job was created — add it to the in-memory list and re-render
+    const newJob = {
+      id: job_id,
+      url: evt.url || "",
+      status: evt.status || "pending",
+      created_at: evt.created_at || new Date().toISOString(),
+      stream_url: null, stream_format: null, output_path: null,
+      drm_protected: false, config: {}, started_at: null, ended_at: null,
+      error_msg: null, total_segments: 0, segments_done: 0,
+      total_bytes: 0, avg_speed_bps: 0, peak_speed_bps: 0, hidden: false,
+    };
+    // Only add if not already known (avoids duplicates from our own submit)
+    if (!allJobs.find(j => j.id === job_id)) {
+      allJobs.unshift(newJob);
+      _renderFiltered();
+    }
+    appendLog(`[${shortId(job_id)}] created`, "event");
+  } else if (type === "job_deleted") {
+    allJobs = allJobs.filter(j => j.id !== job_id);
+    const row = document.getElementById(`row-${job_id}`);
+    if (row) row.remove();
+    if (openDetailId === job_id) closeDetail();
+    const vcard = document.getElementById(`vcard-${job_id}`);
+    if (vcard) vcard.remove();
+    delete jobSpeedHistory[job_id];
+    delete jobStartTimes[job_id];
+    delete jobLastActivity[job_id];
+    delete jobPhase[job_id];
+    delete jobDownloadStartTimes[job_id];
+    debouncedUpdateTally();
   } else if (type === "error") {
     appendLog(`[${shortId(job_id)}] ERROR: ${error || message}`, "error");
     updateJobRow(job_id, { status: "failed" });
@@ -312,7 +345,7 @@ async function handleBulkSubmit() {
       </div>${errHtml}`;
 
     textarea.value = "";
-    await loadJobs();
+    // WS job_created events will add new rows automatically
   } catch (err) {
     resultEl.innerHTML = `<span class="error-inline">Import failed: ${escHtml(err.message)}</span>`;
   } finally {
@@ -344,7 +377,6 @@ async function submitJob(url) {
     await apiFetch(`/jobs/${createRes.id}/start`, { method: "POST" });
     appendLog(`Started job ${shortId(createRes.id)}`, "success");
     document.getElementById("url-input").value = "";
-    await loadJobs();
   } catch (err) {
     errEl.textContent = err.message;
     appendLog(`Submit error: ${err.message}`, "error");
@@ -367,7 +399,7 @@ async function pauseJob(id) {
   try {
     await apiFetch(`/jobs/${id}/pause`, { method: "POST" });
     appendLog(`Paused job ${shortId(id)}`, "event");
-    await loadJobs();
+    // WS event will update the row
   } catch (err) {
     appendLog(`Pause error: ${err.message}`, "error");
   }
@@ -378,7 +410,7 @@ async function cancelJob(id) {
   try {
     await apiFetch(`/jobs/${id}/cancel`, { method: "POST" });
     appendLog(`Cancelled job ${shortId(id)}`, "event");
-    await loadJobs();
+    // WS event will update the row
   } catch (err) {
     appendLog(`Cancel error: ${err.message}`, "error");
   }
@@ -388,7 +420,7 @@ async function retryJob(id) {
   try {
     await apiFetch(`/jobs/${id}/retry`, { method: "POST" });
     appendLog(`Retrying job ${shortId(id)}`, "event");
-    await loadJobs();
+    // WS events (job_status → pending → running) will update the row
   } catch (err) {
     appendLog(`Retry error: ${err.message}`, "error");
   }
@@ -406,7 +438,7 @@ async function retryAllFailed(includeDone = false) {
       apiFetch(`/jobs/${j.id}/retry`, { method: "POST" }).catch(() => {})
     ));
     appendLog(`Retried ${retryable.length} ${label} job(s)`, "event");
-    await loadJobs();
+    // WS events will update individual rows as jobs restart
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -1476,5 +1508,7 @@ function toggleTheme() {
   try { applyTheme(localStorage.getItem("hydra-theme") || "dark"); } catch { applyTheme("dark"); }
   wsConnect();
   loadJobs();
-  setInterval(loadJobs, 10_000);
+  // Safety reconciliation — WS events are the primary update mechanism;
+  // this only catches anything missed due to brief disconnects.
+  setInterval(loadJobs, 60_000);
 })();

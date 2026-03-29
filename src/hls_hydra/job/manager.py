@@ -33,6 +33,13 @@ class JobManager:
             job = await repo.create(url=url, config=config or {})
             await session.commit()
             logger.info("Created job %s for %s", job.id, url)
+            await self._broadcast({
+                "type": "job_created",
+                "job_id": str(job.id),
+                "url": url,
+                "status": job.status,
+                "created_at": job.created_at.isoformat() if job.created_at else None,
+            })
             return job
 
     async def start_job(self, job_id: uuid.UUID) -> Job:
@@ -56,6 +63,11 @@ class JobManager:
             if job and job.status == JobStatus.RUNNING:
                 await repo.update_status(job_id, JobStatus.PAUSED)
                 await session.commit()
+                await self._broadcast({
+                    "type": "job_status",
+                    "job_id": str(job_id),
+                    "status": "paused",
+                })
 
     async def cancel_job(self, job_id: uuid.UUID) -> None:
         await self.pause_job(job_id)
@@ -63,6 +75,11 @@ class JobManager:
             repo = JobRepo(session)
             await repo.update_status(job_id, JobStatus.FAILED)
             await session.commit()
+        await self._broadcast({
+            "type": "job_status",
+            "job_id": str(job_id),
+            "status": "failed",
+        })
 
     async def delete_job(self, job_id: uuid.UUID) -> bool:
         """Cancel any running task then delete the job record from the DB."""
@@ -70,7 +87,12 @@ class JobManager:
         if task and not task.done():
             task.cancel()
         async with self._session_factory() as session:
-            return await JobRepo(session).delete(job_id)
+            result = await JobRepo(session).delete(job_id)
+        await self._broadcast({
+            "type": "job_deleted",
+            "job_id": str(job_id),
+        })
+        return result
 
     async def get_job(self, job_id: uuid.UUID) -> Job | None:
         async with self._session_factory() as session:

@@ -235,10 +235,15 @@ async def delete_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manage
         except Exception:
             pass
 
-    # Remove job working directory (segments, concat.txt, staged output, …)
+    # Remove job working directory (output files under the template path)
     job_dir = cfg.output_dir / str(job_id)
     if job_dir.exists():
         shutil.rmtree(job_dir, ignore_errors=True)
+
+    # Remove temp directory (segments, concat.txt from in-progress or stale jobs)
+    temp_dir = cfg.temp_dir / str(job_id)
+    if temp_dir.exists():
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
     # Remove preview GIF
     (cfg.previews_dir / f"{job_id}.gif").unlink(missing_ok=True)

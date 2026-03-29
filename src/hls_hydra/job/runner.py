@@ -122,9 +122,9 @@ class JobRunner:
                 await seg_repo.bulk_create(self.job_id, segments_info)
                 await session.commit()
 
-                # Check for already-done segments (resume)
+                # Check for already-done segments (resume — check temp dir)
                 already_done = await seg_repo.mark_done_if_file_exists(
-                    self.job_id, self._settings.output_dir
+                    self.job_id, self._settings.temp_dir
                 )
                 if already_done:
                     await log_repo.add_job_log(
@@ -190,8 +190,8 @@ class JobRunner:
                 "job_id": str(self.job_id),
                 "phase": "assembling",
             })
-            # assemble() writes to output_dir/job_id/output.{ext} (staging area)
-            staged_path = await assemble(str(self.job_id), self._settings.output_dir)
+            # assemble() reads segments from temp_dir and writes staged output there
+            staged_path = await assemble(str(self.job_id), self._settings.temp_dir)
 
             # Resolve the user-configured output template to get the final path.
             tmpl = (job.config or {}).get("output_template") or self._settings.output_template
@@ -204,9 +204,13 @@ class JobRunner:
                 created_at=getattr(job, "created_at", None),
             )
             output_path = self._settings.output_dir / rel
-            if output_path != staged_path:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(staged_path), output_path)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(staged_path), output_path)
+
+            # Clean up temp directory (segments, concat.txt, etc.)
+            temp_job_dir = self._settings.temp_dir / str(self.job_id)
+            if temp_job_dir.exists():
+                shutil.rmtree(temp_job_dir, ignore_errors=True)
 
             async with self._session_factory() as session:
                 await JobRepo(session).set_output(self.job_id, str(output_path))
@@ -301,7 +305,7 @@ class JobRunner:
                     proxy_urls=proxy_urls,
                     timeout=settings.segment_timeout_seconds,
                     max_retries=settings.max_retries_per_segment,
-                    output_dir=settings.output_dir,
+                    output_dir=settings.temp_dir,
                     segment_repo=seg_repo,
                     tracker=tracker,
                     verify_ssl=verify_ssl,
@@ -360,7 +364,7 @@ class JobRunner:
                                     proxy_urls=retry_urls,
                                     timeout=settings.segment_timeout_seconds,
                                     max_retries=settings.max_retries_per_segment,
-                                    output_dir=settings.output_dir,
+                                    output_dir=settings.temp_dir,
                                     segment_repo=seg_repo,
                                     tracker=tracker2,
                                     verify_ssl=verify_ssl,
@@ -383,7 +387,7 @@ class JobRunner:
         """Download a single direct-URL segment via aria2c."""
         settings = self._settings
         dest = (
-            settings.output_dir
+            settings.temp_dir
             / str(self.job_id)
             / "segs"
             / f"{segment.index:06d}.{seg_ext(segment.url)}"

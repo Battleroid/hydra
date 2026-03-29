@@ -43,7 +43,7 @@ def _flatten_yaml(data: dict) -> dict:
     if "download" in data:
         pick(data["download"],
              "max_concurrent_segments", "segment_timeout_seconds",
-             "max_retries_per_segment", "output_dir", "previews_dir",
+             "max_retries_per_segment", "output_dir", "temp_dir", "previews_dir",
              "extraction_timeout_seconds", "force_proxy")
 
     # proxy:
@@ -152,6 +152,7 @@ class Settings(BaseSettings):
     segment_timeout_seconds: int = 30
     max_retries_per_segment: int = 5
     output_dir: Path = Path("./data/jobs")
+    temp_dir: Path = Path("./data/tmp")
     previews_dir: Path = Path("./data/previews")
     # Job execution timeouts and watchdog
     extraction_timeout_seconds: int = 300    # max time for extract+parse phase
