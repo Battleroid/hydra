@@ -795,22 +795,16 @@ function _renderDetailContent(job, segments, logs, jobId) {
   const filename = job.output_path ? job.output_path.split("/").pop() : "output";
   const isDone = job.status === "done" && job.output_path;
 
-  const downloadBtn = isDone
-    ? `<a class="btn btn-sm" href="${API}/jobs/${jobId}/download">Download</a>` : "";
-  const playBtn = isDone
-    ? `<button class="btn btn-sm" onclick="openPlayer('${jobId}','${escHtml(filename)}')">Play</button>` : "";
-  const retryBtn = (job.status === "done" || job.status === "failed")
-    ? `<button class="btn btn-sm" onclick="retryJob('${jobId}')">Retry</button>` : "";
-
-  // Media row: preview thumbnail + inline action buttons (always shown for done jobs)
+  // Media preview: click-to-play thumbnail + download link below
   let mediaRowHtml = "";
   if (isDone) {
     mediaRowHtml = `
-      <div class="detail-media-row">
-        <div class="detail-preview">
+      <div class="detail-media-block">
+        <div class="preview-wrap" onclick="openPlayer('${jobId}','${escHtml(filename)}')">
           <img src="${API}/jobs/${jobId}/preview" onerror="_previewImgError(this)" alt="preview" />
+          <div class="play-overlay">▶</div>
         </div>
-        <div class="detail-media-actions">${playBtn}${downloadBtn}${retryBtn}</div>
+        <a class="btn detail-download-btn" href="${API}/jobs/${jobId}/download">Download</a>
       </div>`;
   }
 
@@ -829,17 +823,16 @@ function _renderDetailContent(job, segments, logs, jobId) {
     <div class="detail-header">
       <span class="detail-header-id">${shortId(jobId)}</span>
       <div class="detail-header-actions">
-        ${!isDone ? retryBtn : ""}
         <button class="btn btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
         <button class="btn btn-sm btn-danger" onclick="deleteJob('${jobId}')">Delete</button>
         <button class="btn btn-sm" onclick="closeDetail()">Close</button>
       </div>
     </div>
-    ${mediaRowHtml}
     ${persistedStatsHtml}
     ${speedStatsHtml}
     <div class="detail-body">
       <div class="detail-left">
+        ${mediaRowHtml}
         <table class="detail-meta-table">${metaRows.map(([k, v]) =>
           `<tr><th>${escHtml(k)}</th><td>${v}</td></tr>`
         ).join("")}</table>

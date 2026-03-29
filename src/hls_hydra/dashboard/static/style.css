@@ -617,55 +617,34 @@ details.settings-group > .settings-body {
 .detail-header-id { font-weight: 700; color: var(--text-bright); }
 .detail-header-actions { display: flex; gap: 0.3rem; }
 
-.detail-media-row {
-  display: flex;
-  gap: 0;
-  align-items: stretch;
+/* Job detail: preview block — click-to-play thumbnail + download below */
+.detail-media-block {
+  width: 200px;
+  flex-shrink: 0;
   margin-bottom: 0.75rem;
   border: var(--bw) solid var(--border);
 }
-.detail-preview {
-  width: 140px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border-dim);
-  background: #000;
+.detail-media-block .preview-wrap {
+  aspect-ratio: 16/9;
+  border-bottom: 1px solid var(--border-dim);
+}
+.detail-download-btn {
+  display: block;
+  width: 100%;
+  text-align: center;
+  padding: 0.35rem 0;
+  font-size: 0.8rem;
+  border: none;
+}
+.detail-preview-placeholder {
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-}
-.detail-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.detail-preview-placeholder {
   color: var(--text-muted);
   font-size: 0.7rem;
-  text-align: center;
-  padding: 1rem;
-}
-.detail-media-actions {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 0;
-}
-.detail-media-actions .btn,
-.detail-media-actions .btn-sm {
-  border: none;
-  border-right: 1px solid var(--border-dim);
-  border-radius: 0;
-  padding: 0 1.2rem;
-  font-size: 0.8rem;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-}
-.detail-media-actions .btn:last-child,
-.detail-media-actions .btn-sm:last-child {
-  border-right: none;
+  background: #000;
 }
 
 .speed-stats-row {
@@ -1086,11 +1065,7 @@ details.settings-group > .settings-body {
   .settings-row { flex-direction: column; align-items: stretch; }
   .settings-row label { min-width: 0; }
 
-  .detail-media-row { flex-direction: column; }
-  .detail-preview { width: 100%; height: 120px; border-right: none; border-bottom: 1px solid var(--border-dim); }
-  .detail-media-actions { flex-direction: row; flex-wrap: wrap; }
-  .detail-media-actions .btn,
-  .detail-media-actions .btn-sm { border-right: 1px solid var(--border-dim); border-bottom: none; padding: 0.5rem 1rem; }
+  .detail-media-block { width: 100%; }
 }
 
 @media (max-width: 480px) {
