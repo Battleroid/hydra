@@ -808,7 +808,7 @@ function _renderDetailContent(job, segments, logs, jobId) {
     mediaRowHtml = `
       <div class="detail-media-row">
         <div class="detail-preview">
-          <img src="${API}/jobs/${jobId}/preview" onerror="this.parentElement.innerHTML='<div class=\\"detail-preview-placeholder\\">No preview</div>'" alt="preview" />
+          <img src="${API}/jobs/${jobId}/preview" onerror="_previewImgError(this)" alt="preview" />
         </div>
         <div class="detail-media-actions">${playBtn}${downloadBtn}${retryBtn}</div>
       </div>`;
@@ -988,6 +988,10 @@ function _buildSpeedStats(jobId, history, totalSegBytes, job) {
     </div>`;
 
   return statsHtml + chartHtml;
+}
+
+function _previewImgError(img) {
+  img.parentElement.innerHTML = '<div class="detail-preview-placeholder">No preview</div>';
 }
 
 function renderSparkline(history, jobId) {
