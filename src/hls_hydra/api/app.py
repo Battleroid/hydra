@@ -11,7 +11,7 @@ from hls_hydra.api.routers import jobs, proxies, segments, settings, system
 from hls_hydra.api.routers.settings import apply_runtime_overrides
 from hls_hydra.api.ws.manager import ws_manager
 from hls_hydra.config import get_settings
-from hls_hydra.db.engine import make_engine, make_session_factory
+from hls_hydra.db.engine import add_missing_columns, make_engine, make_session_factory
 from hls_hydra.db.models import Base
 from hls_hydra.job.manager import JobManager
 from hls_hydra.job.scheduler import HydraScheduler
@@ -75,6 +75,8 @@ def create_app() -> FastAPI:
         # Create tables if not using alembic
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        # Add any new columns to existing databases
+        await add_missing_columns(engine)
 
         session_factory = make_session_factory(engine)
         deps.set_session_factory(session_factory)

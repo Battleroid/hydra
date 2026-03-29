@@ -244,6 +244,8 @@ function updateJobStatsTally() {
 
   const retryAllBtn = document.getElementById("retry-all-btn");
   if (retryAllBtn) retryAllBtn.style.display = counts.failed ? "" : "none";
+  const retryAllDoneBtn = document.getElementById("retry-all-done-btn");
+  if (retryAllDoneBtn) retryAllDoneBtn.style.display = (counts.failed || counts.done) ? "" : "none";
 }
 
 function toggleJobFilter(status) {
@@ -288,9 +290,11 @@ async function handleBulkSubmit() {
   resultEl.innerHTML = `<span style="color:var(--text-muted)">Queuing ${urls.length} URL(s)…</span>`;
 
   try {
+    const config = {};
+    if (getChecked("bulk-force-proxy")) config.force_proxy = true;
     const results = await apiFetch("/jobs/batch", {
       method: "POST",
-      body: JSON.stringify({ urls }),
+      body: JSON.stringify({ urls, config }),
     });
 
     const ok   = results.filter(r => r.job_id);
@@ -329,9 +333,11 @@ async function submitJob(url) {
   errEl.textContent = "";
 
   try {
+    const config = {};
+    if (getChecked("submit-force-proxy")) config.force_proxy = true;
     const createRes = await apiFetch("/jobs", {
       method: "POST",
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, config }),
     });
     appendLog(`Created job ${shortId(createRes.id)} for ${url}`, "success");
 
@@ -388,17 +394,18 @@ async function retryJob(id) {
   }
 }
 
-async function retryAllFailed() {
-  const failed = allJobs.filter(j => j.status === "failed");
-  if (!failed.length) return;
-  if (!confirm(`Retry all ${failed.length} failed job(s)?`)) return;
+async function retryAllFailed(includeDone = false) {
+  const retryable = allJobs.filter(j => j.status === "failed" || (includeDone && j.status === "done"));
+  if (!retryable.length) return;
+  const label = includeDone ? "failed + completed" : "failed";
+  if (!confirm(`Retry all ${retryable.length} ${label} job(s)?`)) return;
   const btn = document.getElementById("retry-all-btn");
   if (btn) btn.disabled = true;
   try {
-    await Promise.all(failed.map(j =>
+    await Promise.all(retryable.map(j =>
       apiFetch(`/jobs/${j.id}/retry`, { method: "POST" }).catch(() => {})
     ));
-    appendLog(`Retried ${failed.length} failed job(s)`, "event");
+    appendLog(`Retried ${retryable.length} ${label} job(s)`, "event");
     await loadJobs();
   } finally {
     if (btn) btn.disabled = false;
@@ -491,9 +498,9 @@ function _renderJobsPagination(total, totalPages) {
   if (totalPages <= 1) { bar.innerHTML = ""; return; }
   const showing = `${jobsPage * JOBS_PAGE_SIZE + 1}–${Math.min((jobsPage + 1) * JOBS_PAGE_SIZE, total)} of ${total}`;
   bar.innerHTML = `
-    <button class="btn-sm" onclick="loadJobs(${jobsPage - 1})" ${jobsPage === 0 ? "disabled" : ""}>← Prev</button>
+    <button class="btn btn-sm" onclick="loadJobs(${jobsPage - 1})" ${jobsPage === 0 ? "disabled" : ""}>Prev</button>
     <span class="page-label">${showing}</span>
-    <button class="btn-sm" onclick="loadJobs(${jobsPage + 1})" ${jobsPage >= totalPages - 1 ? "disabled" : ""}>Next →</button>
+    <button class="btn btn-sm" onclick="loadJobs(${jobsPage + 1})" ${jobsPage >= totalPages - 1 ? "disabled" : ""}>Next</button>
   `;
 }
 
@@ -503,15 +510,15 @@ function buildJobRow(job) {
   const isDone    = ["done","failed","cancelled"].includes(job.status);
 
   const pauseBtn = (isRunning || isPaused)
-    ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
+    ? `<button class="btn btn-sm" onclick="event.stopPropagation();pauseJob('${job.id}')">${isPaused ? "Resume" : "Pause"}</button> `
     : "";
   const cancelBtn = !isDone
-    ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${job.id}')">Cancel</button> `
+    ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();cancelJob('${job.id}')">Cancel</button> `
     : "";
-  const retryBtn = job.status === "failed"
-    ? `<button class="btn-sm" onclick="event.stopPropagation();retryJob('${job.id}')">Retry</button> `
+  const retryBtn = (job.status === "failed" || job.status === "done")
+    ? `<button class="btn btn-sm" onclick="event.stopPropagation();retryJob('${job.id}')">Retry</button> `
     : "";
-  const deleteBtn = `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${job.id}')">Delete</button>`;
+  const deleteBtn = `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteJob('${job.id}')">Del</button>`;
 
   const progressHtml = job.segments_done != null
     ? buildMiniProgress(job.segments_done, job.total_segments)
@@ -617,10 +624,10 @@ function updateJobRow(jobId, patch) {
     const ac = row.querySelector(".col-actions");
     if (ac) {
       ac.innerHTML =
-        (isRunning || isPaused ? `<button class="btn-sm" onclick="event.stopPropagation();pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
-        (!isDone ? `<button class="btn-sm danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button> ` : "") +
-        (patch.status === "failed" ? `<button class="btn-sm" onclick="event.stopPropagation();retryJob('${jobId}')">Retry</button> ` : "") +
-        `<button class="btn-sm danger" onclick="event.stopPropagation();deleteJob('${jobId}')">Delete</button>`;
+        (isRunning || isPaused ? `<button class="btn btn-sm" onclick="event.stopPropagation();pauseJob('${jobId}')">${isPaused ? "Resume" : "Pause"}</button> ` : "") +
+        (!isDone ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();cancelJob('${jobId}')">Cancel</button> ` : "") +
+        (isDone || patch.status === "failed" ? `<button class="btn btn-sm" onclick="event.stopPropagation();retryJob('${jobId}')">Retry</button> ` : "") +
+        `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteJob('${jobId}')">Del</button>`;
     }
     debouncedUpdateTally();
   }
@@ -753,37 +760,62 @@ function _renderDetailContent(job, segments, logs, jobId) {
       }).join("")
     : `<span class="detail-empty">No logs.</span>`;
 
-  const downloadBtn = (job.status === "done" && job.output_path)
-    ? `<a class="btn-sm" href="${API}/jobs/${jobId}/download">Download</a>`
-    : "";
+  const filename = job.output_path ? job.output_path.split("/").pop() : "output";
+  const isDone = job.status === "done" && job.output_path;
+
+  const downloadBtn = isDone
+    ? `<a class="btn btn-sm" href="${API}/jobs/${jobId}/download">Download</a>` : "";
+  const playBtn = isDone
+    ? `<button class="btn btn-sm" onclick="openPlayer('${jobId}','${escHtml(filename)}')">Play</button>` : "";
+  const retryBtn = (job.status === "done" || job.status === "failed")
+    ? `<button class="btn btn-sm" onclick="retryJob('${jobId}')">Retry</button>` : "";
+
+  // Media row with preview + actions (for completed jobs)
+  let mediaRowHtml = "";
+  if (isDone) {
+    mediaRowHtml = `
+      <div class="detail-media-row">
+        <div class="detail-preview"><img src="${API}/jobs/${jobId}/preview" onerror="this.style.display='none'" alt="preview" /></div>
+        <div class="detail-media-actions">${playBtn} ${downloadBtn} ${retryBtn}</div>
+      </div>`;
+  }
+
+  // Persisted stats for completed jobs
+  let persistedStatsHtml = "";
+  if (job.total_bytes > 0 || job.avg_speed_bps > 0) {
+    persistedStatsHtml = `
+      <div class="speed-stats-row" style="margin-bottom:0.5rem">
+        <div class="speed-stat"><span class="speed-stat-label">Total</span><span class="speed-stat-value">${fmtBytes(job.total_bytes)}</span></div>
+        <div class="speed-stat"><span class="speed-stat-label">Avg Speed</span><span class="speed-stat-value">${formatSpeed(job.avg_speed_bps)}</span></div>
+        <div class="speed-stat"><span class="speed-stat-label">Segments</span><span class="speed-stat-value">${job.segments_done}/${job.total_segments}</span></div>
+      </div>`;
+  }
 
   return `
     <div class="detail-header">
-      <span>Job <code>${shortId(jobId)}</code></span>
+      <span class="detail-header-id">${shortId(jobId)}</span>
       <div class="detail-header-actions">
-        ${downloadBtn}
-        <button class="btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
-        <button class="btn-sm danger" onclick="deleteJob('${jobId}')">Delete</button>
-        <button class="btn-sm" onclick="closeDetail()">✕ Close</button>
+        ${!isDone ? retryBtn : ""}
+        <button class="btn btn-sm" onclick="loadJobDetail('${jobId}')">Refresh</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteJob('${jobId}')">Delete</button>
+        <button class="btn btn-sm" onclick="closeDetail()">Close</button>
       </div>
     </div>
+    ${mediaRowHtml}
+    ${persistedStatsHtml}
     ${speedStatsHtml}
     <div class="detail-body">
       <div class="detail-left">
-        <div class="detail-section-title">Metadata</div>
-        <div class="detail-meta">${metaHtml}</div>
+        <table class="detail-meta-table">${metaRows.map(([k, v]) =>
+          `<tr><th>${escHtml(k)}</th><td>${v}</td></tr>`
+        ).join("")}</table>
       </div>
       <div class="detail-right">
-        <div class="detail-section-title">Segments <span class="hint">${countStr}</span></div>
-        ${segGridHtml}
-        <div class="proxy-stats-wrap">
-          <div class="detail-section-title" style="margin-top:.75rem">Proxy Usage</div>
-          ${proxyStatsHtml}
-        </div>
+        <div class="seg-grid-wrap"><h3>Segments (${countStr})</h3>${segGridHtml}</div>
+        <div class="seg-grid-wrap"><h3>Proxy Usage</h3>${proxyStatsHtml}</div>
       </div>
     </div>
-    <div class="detail-logs-section">
-      <div class="detail-section-title">Recent Logs <span class="hint">(${logs.length})</span></div>
+    <div class="seg-grid-wrap" style="margin-top:0.5rem"><h3>Logs (${logs.length})</h3>
       <div class="detail-logs">${logsHtml}</div>
     </div>
   `.trim();
@@ -1013,7 +1045,7 @@ async function loadDownloads(page) {
   const offset = downloadsPage * DL_PAGE_SIZE;
   try {
     // Fetch one extra to detect next page
-    const jobs = await apiFetch(`/jobs?status_filter=done&limit=${DL_PAGE_SIZE + 1}&offset=${offset}`);
+    const jobs = await apiFetch(`/jobs?status_filter=done&exclude_hidden=true&limit=${DL_PAGE_SIZE + 1}&offset=${offset}`);
     const list = jobs || [];
     downloadsHasNext = list.length > DL_PAGE_SIZE;
     renderDownloadsGrid(downloadsHasNext ? list.slice(0, DL_PAGE_SIZE) : list);
@@ -1039,9 +1071,9 @@ function renderDownloadsPagination() {
   if (!bar) return;
   if (downloadsPage === 0 && !downloadsHasNext) { bar.innerHTML = ""; return; }
   bar.innerHTML = `
-    <button class="btn-sm" onclick="loadDownloads(${downloadsPage - 1})" ${downloadsPage === 0 ? "disabled" : ""}>← Prev</button>
+    <button class="btn btn-sm" onclick="loadDownloads(${downloadsPage - 1})" ${downloadsPage === 0 ? "disabled" : ""}>Prev</button>
     <span class="page-label">Page ${downloadsPage + 1}</span>
-    <button class="btn-sm" onclick="loadDownloads(${downloadsPage + 1})" ${!downloadsHasNext ? "disabled" : ""}>Next →</button>
+    <button class="btn btn-sm" onclick="loadDownloads(${downloadsPage + 1})" ${!downloadsHasNext ? "disabled" : ""}>Next</button>
   `;
 }
 
@@ -1049,29 +1081,46 @@ function buildVideoCard(job) {
   const filename = job.output_path ? job.output_path.split("/").pop() : "output";
   return `
 <div class="video-card" id="vcard-${job.id}">
-  <div class="preview-wrap" id="preview-${job.id}">
-    <div class="preview-placeholder preview-loading">⟳</div>
+  <button class="card-delete btn-icon" onclick="event.stopPropagation();deleteJob('${job.id}')" title="Delete">x</button>
+  <div class="preview-wrap" id="preview-${job.id}" onclick="openPlayer('${job.id}','${escHtml(filename)}')">
+    <div class="preview-loading">...</div>
+    <div class="play-overlay">&#9654;</div>
   </div>
   <div class="video-card-body">
-    <div class="video-card-url" title="${escHtml(job.url)}">${escHtml(job.url)}</div>
-    <div class="video-card-meta">${escHtml(filename)} · ${formatDate(job.ended_at)}</div>
+    <div class="video-card-title" title="${escHtml(filename)}">${escHtml(filename)}</div>
     <div class="video-media-info" id="info-${job.id}"></div>
     <div class="video-card-actions">
-      <button class="btn-sm" onclick="openPlayer('${job.id}', '${escHtml(filename)}')">▶ Play</button>
-      <a class="btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">Download</a>
-      <button class="btn-sm danger" onclick="deleteJob('${job.id}')">Delete</button>
+      <a class="btn btn-sm" href="${API}/jobs/${job.id}/download" download="${escHtml(filename)}">DL</a>
+      <button class="btn btn-sm" onclick="hideJob('${job.id}')">Hide</button>
     </div>
   </div>
 </div>`.trim();
+}
+
+async function hideJob(id) {
+  try {
+    await apiFetch(`/jobs/${id}/hide`, { method: "POST" });
+    const vcard = document.getElementById(`vcard-${id}`);
+    if (vcard) vcard.remove();
+    appendLog(`Hidden job ${shortId(id)} from downloads`, "event");
+  } catch (err) {
+    appendLog(`Hide error: ${err.message}`, "error");
+  }
 }
 
 function loadPreview(jobId) {
   const wrap = document.getElementById(`preview-${jobId}`);
   if (!wrap || wrap.querySelector("img")) return;
   const img = new Image();
-  img.onload = () => { wrap.innerHTML = ""; wrap.appendChild(img); };
+  img.onload = () => {
+    // Replace loading text but keep the play overlay
+    const loading = wrap.querySelector(".preview-loading");
+    if (loading) loading.remove();
+    wrap.insertBefore(img, wrap.querySelector(".play-overlay"));
+  };
   img.onerror = () => {
-    wrap.innerHTML = `<div class="preview-placeholder" style="font-size:.8rem;color:var(--color-failed)">No preview</div>`;
+    const loading = wrap.querySelector(".preview-loading");
+    if (loading) loading.textContent = "No preview";
   };
   img.src = `${API}/jobs/${jobId}/preview`;
 }
@@ -1119,24 +1168,22 @@ function renderProxiesTable(proxies) {
 
 function buildProxyRow(p) {
   const pct = Math.round(p.health * 100);
-  const hColor = p.health > 0.6 ? "#34d399" : p.health > 0.3 ? "#fbbf24" : "#f87171";
+  const hClass = p.health > 0.6 ? "" : p.health > 0.3 ? "warn" : "bad";
   const source = p.cloud_provider
-    ? `<span class="source-badge source-cloud">${p.cloud_provider}</span>`
-    : `<span class="source-badge source-free">free</span>`;
+    ? `<span class="source-cloud">${p.cloud_provider}</span>`
+    : `<span class="source-free">free</span>`;
 
   return `
   <tr>
     <td><code>${escHtml(p.ip)}:${p.port}</code></td>
     <td>${escHtml(p.proxy_type)}</td>
-    <td class="col-health">
-      <div class="health-bar">
-        <div class="health-track"><div class="health-fill" style="width:${pct}%;background:${hColor}"></div></div>
-        <span class="health-label">${pct}%</span>
-      </div>
+    <td>
+      <span class="health-bar"><span class="health-fill ${hClass}" style="width:${pct}%"></span></span>
+      ${pct}%
     </td>
-    <td>${source}${p.region ? ` <span style="font-size:.78rem;color:var(--text-muted)">${escHtml(p.region)}</span>` : ""}</td>
-    <td style="font-size:.85rem;color:var(--text-muted)">${p.successes} / ${p.failures}</td>
-    <td><button class="btn-sm danger" onclick="deactivateProxy('${p.id}')">Remove</button></td>
+    <td>${source}${p.region ? ` <span style="color:var(--text-muted)">${escHtml(p.region)}</span>` : ""}</td>
+    <td>${p.successes}/${p.failures}</td>
+    <td><button class="btn btn-sm btn-danger" onclick="deactivateProxy('${p.id}')">Remove</button></td>
   </tr>`.trim();
 }
 
@@ -1415,7 +1462,7 @@ function formatDate(iso) {
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const icon = document.getElementById("theme-icon");
-  if (icon) icon.textContent = theme === "light" ? "☾" : "☀";
+  if (icon) icon.textContent = theme === "light" ? "dark" : "light";
   try { localStorage.setItem("hydra-theme", theme); } catch {}
 }
 

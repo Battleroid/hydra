@@ -55,6 +55,16 @@ class Job(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error_msg: Mapped[str | None] = mapped_column(String, nullable=True)
 
+    # Persisted job statistics (written on completion)
+    total_segments: Mapped[int] = mapped_column(Integer, default=0)
+    segments_done: Mapped[int] = mapped_column(Integer, default=0)
+    total_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    avg_speed_bps: Mapped[int] = mapped_column(Integer, default=0)
+    peak_speed_bps: Mapped[int] = mapped_column(Integer, default=0)
+
+    # Hidden flag — cleared from downloads view without deleting on disk
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+
     segments: Mapped[list[Segment]] = relationship(
         back_populates="job", cascade="all, delete-orphan"
     )

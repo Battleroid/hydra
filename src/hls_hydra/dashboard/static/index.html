@@ -9,14 +9,14 @@
 <body>
 
   <header>
-    <h1>HLS Hydra</h1>
-    <div class="header-right">
-      <button id="theme-toggle" class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark theme">
-        <span id="theme-icon">☀</span>
+    <h1>HLS <span class="accent">Hydra</span></h1>
+    <div class="header-controls">
+      <button id="theme-toggle" class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">
+        <span id="theme-icon">*</span>
       </button>
-      <div id="ws-status">
-        <div id="ws-dot"></div>
-        <span id="ws-label">Disconnected</span>
+      <div class="ws-status">
+        <span id="ws-dot" class="ws-dot"></span>
+        <span id="ws-label">--</span>
       </div>
     </div>
   </header>
@@ -24,67 +24,76 @@
   <nav class="tab-bar">
     <button class="tab-btn active" data-tab="jobs">Jobs</button>
     <button class="tab-btn" data-tab="downloads">Downloads</button>
-    <button class="tab-btn" data-tab="proxies">Proxy Pool</button>
+    <button class="tab-btn" data-tab="proxies">Proxies</button>
     <button class="tab-btn" data-tab="settings">Settings</button>
   </nav>
 
   <main>
 
-    <!-- ═══════════════════════════════ JOBS TAB ═════════════════════════ -->
+    <!-- ══════════════════════════ JOBS TAB ══════════════════════════ -->
     <div id="tab-jobs" class="tab-panel active">
 
-      <div class="card submit-card">
-        <div class="submit-tabs">
-          <button class="submit-tab active" data-mode="single" onclick="setSubmitMode('single')">Single URL</button>
-          <button class="submit-tab" data-mode="bulk" onclick="setSubmitMode('bulk')">Bulk Import</button>
-        </div>
-
-        <!-- Single URL mode -->
-        <div id="mode-single">
-          <form id="submit-form" onsubmit="handleSubmit(event)">
-            <input
-              id="url-input"
-              type="url"
-              placeholder="https://example.com/video — paste a page URL, not a stream URL"
-              required
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button id="submit-btn" type="submit">Rip</button>
-          </form>
-          <div id="form-error" class="field-error"></div>
-        </div>
-
-        <!-- Bulk import mode -->
-        <div id="mode-bulk" style="display:none">
-          <p class="hint" style="margin-bottom:.6rem">One URL per line. Lines starting with <code>#</code> are treated as comments.</p>
-          <textarea
-            id="bulk-urls"
-            rows="6"
-            placeholder="https://example.com/video1&#10;https://example.com/video2&#10;# this line is a comment"
-            spellcheck="false"
-          ></textarea>
-          <div class="bulk-actions">
-            <label class="btn-sm bulk-file-label">
-              Load from file
-              <input id="bulk-file-input" type="file" accept=".txt,text/plain" onchange="handleBulkFileLoad(event)" />
-            </label>
-            <button class="btn-sm" onclick="document.getElementById('bulk-urls').value=''">Clear</button>
-            <button class="btn-primary" onclick="handleBulkSubmit()">Import All</button>
+      <!-- Submit -->
+      <div class="card">
+        <div class="card-body">
+          <div class="submit-tabs">
+            <button class="submit-tab active" data-mode="single" onclick="setSubmitMode('single')">URL</button>
+            <button class="submit-tab" data-mode="bulk" onclick="setSubmitMode('bulk')">Bulk</button>
           </div>
-          <div id="bulk-result"></div>
+
+          <div id="mode-single">
+            <form id="submit-form" onsubmit="handleSubmit(event)">
+              <div class="submit-row">
+                <input id="url-input" type="url"
+                       placeholder="https://example.com/video"
+                       required autocomplete="off" spellcheck="false" />
+                <button id="submit-btn" type="submit" class="btn btn-primary">GO</button>
+              </div>
+            </form>
+            <div class="submit-options">
+              <label class="checkbox-row">
+                <input id="submit-force-proxy" type="checkbox" />
+                Force proxy
+              </label>
+            </div>
+            <div id="form-error" class="error-inline"></div>
+          </div>
+
+          <div id="mode-bulk" style="display:none">
+            <textarea id="bulk-urls" rows="5"
+              placeholder="https://example.com/video1&#10;https://example.com/video2&#10;# comment"
+              spellcheck="false"></textarea>
+            <div class="submit-options">
+              <label class="checkbox-row">
+                <input id="bulk-force-proxy" type="checkbox" />
+                Force proxy
+              </label>
+              <label class="btn btn-sm" style="cursor:pointer">
+                Load file
+                <input id="bulk-file-input" type="file" accept=".txt,text/plain"
+                       onchange="handleBulkFileLoad(event)" style="display:none" />
+              </label>
+              <button class="btn btn-sm" onclick="document.getElementById('bulk-urls').value=''">Clear</button>
+              <button class="btn btn-primary" onclick="handleBulkSubmit()">Import</button>
+            </div>
+            <div id="bulk-result" class="bulk-result"></div>
+          </div>
         </div>
       </div>
 
+      <!-- Stats + Jobs table -->
       <div class="card">
         <div class="card-header">
           <h2>Jobs</h2>
           <div id="job-stats-bar" class="job-stats-bar"></div>
-          <button id="retry-all-btn" class="btn-sm" style="display:none" onclick="retryAllFailed()">Retry All Failed</button>
-          <button class="btn-sm" onclick="loadJobs()">Refresh</button>
+          <div style="display:flex;gap:0.3rem;align-items:center">
+            <button id="retry-all-btn" class="btn btn-sm" style="display:none" onclick="retryAllFailed()">Retry Failed</button>
+            <button id="retry-all-done-btn" class="btn btn-sm" style="display:none" onclick="retryAllFailed(true)">Retry All</button>
+            <button class="btn btn-sm" onclick="loadJobs()">Refresh</button>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table id="jobs-table">
+        <div class="card-body-flush">
+          <table class="jobs-table" id="jobs-table">
             <thead>
               <tr>
                 <th class="col-id">ID</th>
@@ -92,376 +101,298 @@
                 <th class="col-status">Status</th>
                 <th class="col-rate">Rate</th>
                 <th class="col-created">Created</th>
-                <th class="col-actions">Actions</th>
+                <th class="col-actions"></th>
               </tr>
             </thead>
             <tbody id="jobs-tbody">
-              <tr id="empty-row"><td colspan="6" class="empty-cell">No jobs yet. Submit a URL above to get started.</td></tr>
+              <tr id="empty-row"><td colspan="6" class="empty-cell">No jobs yet.</td></tr>
             </tbody>
           </table>
         </div>
         <div id="jobs-pagination" class="pagination-bar"></div>
       </div>
 
-      <div class="card">
-        <div class="log-header">
-          <h2>Live Events</h2>
-          <button class="btn-sm" onclick="clearLog()">Clear</button>
-        </div>
-        <div id="log-panel"></div>
-      </div>
-
-    </div><!-- /tab-jobs -->
-
-    <!-- ═══════════════════════════ DOWNLOADS TAB ═══════════════════════ -->
-    <div id="tab-downloads" class="tab-panel">
-
+      <!-- Log -->
       <div class="card">
         <div class="card-header">
-          <h2>Completed Downloads</h2>
-          <button class="btn-sm" onclick="loadDownloads()">Refresh</button>
+          <h2>Log</h2>
+          <button class="btn btn-sm" onclick="clearLog()">Clear</button>
         </div>
-        <div id="downloads-grid" class="downloads-grid">
-          <p style="color:var(--text-muted);font-size:.85rem">Loading…</p>
+        <div id="log-panel" class="log-panel"></div>
+      </div>
+
+    </div>
+
+    <!-- ══════════════════════════ DOWNLOADS TAB ══════════════════════ -->
+    <div id="tab-downloads" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Downloads</h2>
+          <button class="btn btn-sm" onclick="loadDownloads()">Refresh</button>
+        </div>
+        <div class="card-body">
+          <div id="downloads-grid" class="downloads-grid">
+            <p style="color:var(--text-muted)">Loading...</p>
+          </div>
         </div>
         <div id="downloads-pagination" class="pagination-bar"></div>
       </div>
+    </div>
 
-    </div><!-- /tab-downloads -->
-
-    <!-- ══════════════════════════════ PROXIES TAB ════════════════════════ -->
+    <!-- ══════════════════════════ PROXIES TAB ═══════════════════════ -->
     <div id="tab-proxies" class="tab-panel">
 
       <div class="proxy-controls">
-
-        <!-- Add manual proxy -->
-        <div class="card flex-1">
-          <h2>Add Proxy</h2>
-          <form id="add-proxy-form" onsubmit="handleAddProxy(event)">
-            <div class="form-row">
-              <div class="field">
-                <label>IP Address</label>
+        <div class="card">
+          <div class="card-header"><h2>Add Proxy</h2></div>
+          <div class="card-body">
+            <form id="add-proxy-form" onsubmit="handleAddProxy(event)">
+              <div class="form-row">
                 <input id="proxy-ip" type="text" placeholder="1.2.3.4" required />
-              </div>
-              <div class="field field-sm">
-                <label>Port</label>
-                <input id="proxy-port" type="number" placeholder="8080" min="1" max="65535" required />
-              </div>
-              <div class="field field-sm">
-                <label>Type</label>
-                <select id="proxy-type">
+                <input id="proxy-port" type="number" placeholder="8080" min="1" max="65535" required style="width:6rem" />
+                <select id="proxy-type" style="width:6rem">
                   <option value="http">HTTP</option>
                   <option value="socks5">SOCKS5</option>
                 </select>
+                <button type="submit" class="btn btn-primary">Add</button>
               </div>
-              <div class="field field-btn">
-                <label>&nbsp;</label>
-                <button type="submit" class="btn-primary">Add</button>
-              </div>
-            </div>
-          </form>
-          <div id="add-proxy-error" class="field-error"></div>
+            </form>
+            <div id="add-proxy-error" class="error-inline"></div>
+          </div>
         </div>
 
-        <!-- Spawn cloud proxy -->
-        <div class="card flex-1">
-          <h2>Spawn Cloud Proxy</h2>
-          <form id="spawn-form" onsubmit="handleSpawn(event)">
-            <div class="form-row">
-              <div class="field">
-                <label>Provider</label>
+        <div class="card">
+          <div class="card-header"><h2>Spawn Cloud</h2></div>
+          <div class="card-body">
+            <form id="spawn-form" onsubmit="handleSpawn(event)">
+              <div class="form-row">
                 <select id="spawn-provider">
                   <option value="digitalocean">DigitalOcean</option>
                   <option value="aws">AWS</option>
                   <option value="gcp">GCP</option>
                   <option value="flyio">Fly.io</option>
                 </select>
-              </div>
-              <div class="field field-sm">
-                <label>Count</label>
-                <input id="spawn-count" type="number" value="1" min="1" max="10" />
-              </div>
-              <div class="field">
-                <label>Region</label>
+                <input id="spawn-count" type="number" value="1" min="1" max="10" style="width:4rem" />
                 <input id="spawn-region" type="text" value="us-east-1" />
+                <button type="submit" class="btn btn-primary">Spawn</button>
               </div>
-              <div class="field field-btn">
-                <label>&nbsp;</label>
-                <button type="submit" class="btn-primary">Spawn</button>
-              </div>
-            </div>
-          </form>
-          <div id="spawn-error" class="field-error"></div>
-        </div>
-
-      </div><!-- /proxy-controls -->
-
-      <!-- Bulk add -->
-      <div class="card">
-        <h2>Bulk Add</h2>
-        <p class="hint" style="margin-bottom:.75rem">
-          Paste a list of proxies — one per line. Accepted formats:
-          <code>ip:port</code>, <code>http://ip:port</code>, <code>socks5://ip:port</code>.
-          Comments (<code>#</code>) and blank lines are ignored.
-        </p>
-        <textarea id="bulk-textarea" rows="6"
-          placeholder="1.2.3.4:8080&#10;socks5://5.6.7.8:1080&#10;http://9.10.11.12:3128"></textarea>
-        <div style="display:flex;align-items:center;gap:1rem;margin-top:.75rem">
-          <button class="btn-primary" onclick="handleBulkAdd()">Add All</button>
-          <span id="bulk-msg" class="field-msg"></span>
+            </form>
+            <div id="spawn-error" class="error-inline"></div>
+          </div>
         </div>
       </div>
 
-      <!-- Free proxy list -->
+      <div class="card">
+        <div class="card-header"><h2>Bulk Add</h2></div>
+        <div class="card-body">
+          <textarea id="bulk-textarea" rows="4"
+            placeholder="1.2.3.4:8080&#10;socks5://5.6.7.8:1080"></textarea>
+          <div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.5rem">
+            <button class="btn btn-primary" onclick="handleBulkAdd()">Add All</button>
+            <span id="bulk-msg" class="error-inline"></span>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h2>Free Proxy List</h2>
-          <button class="btn-sm" id="load-free-btn" onclick="loadFreeProxies()">Load Free Proxies</button>
+          <button class="btn btn-sm" id="load-free-btn" onclick="loadFreeProxies()">Load</button>
         </div>
-        <p class="hint">
-          Triggers an immediate refresh of the configured free proxy source
-          (<code>PROXY_FREE_LIST_URL</code> / <code>PROXY_FREE_LIST_FILE</code>).
-          Health-checking is applied if <code>PROXY_FREE_LIST_CHECK_BEFORE_ADD=true</code>.
-        </p>
-        <div id="free-proxy-msg" class="field-msg"></div>
+        <div class="card-body">
+          <div id="free-proxy-msg" class="free-proxy-status"></div>
+        </div>
       </div>
 
-      <!-- Proxy list -->
       <div class="card">
         <div class="card-header">
           <h2>Active Proxies</h2>
-          <button class="btn-sm" onclick="loadProxies()">Refresh</button>
+          <button class="btn btn-sm" onclick="loadProxies()">Refresh</button>
         </div>
-        <div class="table-wrap">
-          <table id="proxies-table">
+        <div class="card-body-flush">
+          <table class="proxy-table" id="proxies-table">
             <thead>
               <tr>
                 <th>Address</th>
                 <th>Type</th>
-                <th class="col-health">Health</th>
+                <th>Health</th>
                 <th>Source</th>
-                <th>Succ / Fail</th>
-                <th>Actions</th>
+                <th>Succ/Fail</th>
+                <th></th>
               </tr>
             </thead>
             <tbody id="proxies-tbody">
-              <tr><td colspan="6" class="empty-cell">Loading…</td></tr>
+              <tr><td colspan="6" class="empty-cell">Loading...</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-    </div><!-- /tab-proxies -->
+    </div>
 
-    <!-- ═════════════════════════════ SETTINGS TAB ════════════════════════ -->
+    <!-- ══════════════════════════ SETTINGS TAB ══════════════════════ -->
     <div id="tab-settings" class="tab-panel">
 
       <div class="card">
         <div class="card-header">
-          <h2>Proxy Settings</h2>
-          <span class="hint">Changes apply immediately — no restart required.</span>
+          <h2>Settings</h2>
         </div>
+        <div class="card-body">
+          <form id="settings-form" onsubmit="handleSaveSettings(event)">
 
-        <form id="settings-form" onsubmit="handleSaveSettings(event)">
-
-          <fieldset class="settings-group">
-            <legend>Source &amp; Strategy</legend>
-
-            <div class="form-row wrap">
-              <div class="field">
-                <label for="set-source-pref">Source Preference</label>
-                <select id="set-source-pref" name="proxy_source_preference">
-                  <option value="free_first">free_first — use free proxies first; cloud only when free runs out</option>
-                  <option value="cloud_first">cloud_first — use cloud first; free only when budget exhausted</option>
-                  <option value="balanced">balanced — run free refresh and cloud spawn concurrently</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="set-strategy">Spawn Strategy</label>
-                <select id="set-strategy" name="proxy_spawn_strategy">
-                  <option value="round_robin">round_robin — cycle through providers in order</option>
-                  <option value="least_used">least_used — always pick the provider with fewest proxies</option>
-                  <option value="random">random — pick a provider at random</option>
-                  <option value="priority">priority — use providers in order until each hits its cap</option>
-                </select>
-              </div>
-            </div>
-
-          </fieldset>
-
-          <fieldset class="settings-group">
-            <legend>Auto-spawn</legend>
-
-            <div class="form-row wrap">
-              <div class="field">
-                <label for="set-providers">Providers <span class="hint">(comma-separated)</span></label>
-                <input id="set-providers" name="proxy_auto_spawn_providers" type="text"
-                       placeholder="digitalocean,aws" />
-              </div>
-              <div class="field field-sm">
-                <label for="set-region">Region</label>
-                <input id="set-region" name="proxy_auto_spawn_region" type="text" />
-              </div>
-              <div class="field field-xs">
-                <label for="set-count">Count per trigger</label>
-                <input id="set-count" name="proxy_auto_spawn_count" type="number" min="1" max="20" />
-              </div>
-              <div class="field field-xs">
-                <label for="set-min-healthy">Min healthy</label>
-                <input id="set-min-healthy" name="proxy_auto_spawn_min_healthy" type="number" min="0" />
-              </div>
-            </div>
-
-          </fieldset>
-
-          <fieldset class="settings-group">
-            <legend>Budget <span class="hint">(cloud proxies only; 0 = unlimited)</span></legend>
-
-            <div class="form-row wrap">
-              <div class="field field-sm">
-                <label for="set-soft">Soft limit <span class="hint">(warn)</span></label>
-                <input id="set-soft" name="proxy_budget_soft_limit" type="number" min="0" />
-              </div>
-              <div class="field field-sm">
-                <label for="set-hard">Hard limit <span class="hint">(block)</span></label>
-                <input id="set-hard" name="proxy_budget_hard_limit" type="number" min="0" />
-              </div>
-            </div>
-
-          </fieldset>
-
-          <fieldset class="settings-group">
-            <legend>Free Proxy List Sources</legend>
-
-            <div class="field" style="margin-bottom:.75rem">
-              <label for="set-free-sources">
-                Sources <span class="hint">— one URL or file path per line; changes apply on next save</span>
-              </label>
-              <textarea id="set-free-sources" name="proxy_free_list_sources" rows="4"
-                placeholder="https://example.com/proxies.txt&#10;/etc/hydra/proxies.txt&#10;https://other-source.example.com/list.txt"></textarea>
-            </div>
-
-            <div class="form-row wrap">
-              <div class="field field-sm">
-                <label for="set-watch-interval">
-                  Watch interval (s) <span class="hint">0 = disabled</span>
+            <details class="settings-group" open>
+              <summary>Output</summary>
+              <div class="settings-body">
+                <div class="form-group" style="margin-bottom:0.5rem">
+                  <label for="set-output-template">Output template</label>
+                  <input id="set-output-template" name="output_template" type="text"
+                         placeholder="%(domain)s/%(id)s_%(title)s.%(ext)s"
+                         autocomplete="off" spellcheck="false"
+                         oninput="updateTemplatePreview()" />
+                  <div class="template-preview">Preview: <code id="template-preview-val"></code></div>
+                  <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.2rem">
+                    Tokens: %(id)s %(title)s %(uploader)s %(domain)s %(ext)s %(date)s %(timestamp)s %(format)s
+                  </div>
+                </div>
+                <label class="checkbox-row">
+                  <input id="set-force-proxy" name="force_proxy" type="checkbox" />
+                  Force proxy for all downloads
                 </label>
-                <input id="set-watch-interval" name="proxy_free_list_watch_interval"
-                       type="number" min="0" />
               </div>
-              <div class="field align-end">
-                <label class="checkbox-label">
-                  <input id="set-check-before-add" name="proxy_free_list_check_before_add"
-                         type="checkbox" />
+            </details>
+
+            <details class="settings-group">
+              <summary>Proxy Source &amp; Strategy</summary>
+              <div class="settings-body">
+                <div class="settings-row">
+                  <label for="set-source-pref">Source</label>
+                  <select id="set-source-pref" name="proxy_source_preference">
+                    <option value="free_first">free_first</option>
+                    <option value="cloud_first">cloud_first</option>
+                    <option value="balanced">balanced</option>
+                  </select>
+                </div>
+                <div class="settings-row">
+                  <label for="set-strategy">Strategy</label>
+                  <select id="set-strategy" name="proxy_spawn_strategy">
+                    <option value="round_robin">round_robin</option>
+                    <option value="least_used">least_used</option>
+                    <option value="random">random</option>
+                    <option value="priority">priority</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+
+            <details class="settings-group">
+              <summary>Auto-spawn &amp; Budget</summary>
+              <div class="settings-body">
+                <div class="settings-row">
+                  <label for="set-providers">Providers</label>
+                  <input id="set-providers" name="proxy_auto_spawn_providers" type="text" placeholder="digitalocean,aws" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-region">Region</label>
+                  <input id="set-region" name="proxy_auto_spawn_region" type="text" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-count">Count</label>
+                  <input id="set-count" name="proxy_auto_spawn_count" type="number" min="1" max="20" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-min-healthy">Min healthy</label>
+                  <input id="set-min-healthy" name="proxy_auto_spawn_min_healthy" type="number" min="0" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-soft">Budget soft</label>
+                  <input id="set-soft" name="proxy_budget_soft_limit" type="number" min="0" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-hard">Budget hard</label>
+                  <input id="set-hard" name="proxy_budget_hard_limit" type="number" min="0" />
+                </div>
+              </div>
+            </details>
+
+            <details class="settings-group">
+              <summary>Free Proxy Sources</summary>
+              <div class="settings-body">
+                <div class="form-group" style="margin-bottom:0.5rem">
+                  <label for="set-free-sources">Sources (one per line)</label>
+                  <textarea id="set-free-sources" name="proxy_free_list_sources" rows="3"
+                    placeholder="https://example.com/proxies.txt"></textarea>
+                </div>
+                <div class="settings-row">
+                  <label for="set-watch-interval">Watch interval (s)</label>
+                  <input id="set-watch-interval" name="proxy_free_list_watch_interval" type="number" min="0" />
+                </div>
+                <label class="checkbox-row">
+                  <input id="set-check-before-add" name="proxy_free_list_check_before_add" type="checkbox" />
                   Health-check before adding
                 </label>
               </div>
-            </div>
+            </details>
 
-          </fieldset>
-
-          <fieldset class="settings-group">
-            <legend>Output</legend>
-
-            <div class="field">
-              <label for="set-output-template">
-                Output path template
-                <span class="hint">Relative to the output directory. Available tokens:
-                  <code>%(id)s</code> <code>%(title)s</code> <code>%(uploader)s</code>
-                  <code>%(domain)s</code> <code>%(ext)s</code> <code>%(date)s</code>
-                  <code>%(timestamp)s</code> <code>%(format)s</code>
-                </span>
-              </label>
-              <input id="set-output-template" name="output_template" type="text"
-                     placeholder="%(id)s/output.%(ext)s"
-                     autocomplete="off" spellcheck="false"
-                     oninput="updateTemplatePreview()" />
-              <div class="template-preview">Preview: <code id="template-preview-val"></code></div>
-            </div>
-
-            <div class="field">
-              <label class="checkbox-label">
-                <input id="set-force-proxy" name="force_proxy" type="checkbox" />
-                Force proxy for all downloads
-                <span class="hint" style="display:block;margin-top:.2rem">
-                  When enabled, every download (including direct/signed URLs) is routed through
-                  the proxy pool. Off by default — direct URLs are usually IP-bound and will
-                  fail through a proxy.
-                </span>
-              </label>
-            </div>
-
-          </fieldset>
-
-          <fieldset class="settings-group">
-            <legend>Health Checks</legend>
-
-            <div class="form-row wrap">
-              <div class="field field-sm">
-                <label for="set-hc-interval">Check interval (s)</label>
-                <input id="set-hc-interval" name="proxy_health_check_interval"
-                       type="number" min="10" />
+            <details class="settings-group">
+              <summary>Health Checks</summary>
+              <div class="settings-body">
+                <div class="settings-row">
+                  <label for="set-hc-interval">Interval (s)</label>
+                  <input id="set-hc-interval" name="proxy_health_check_interval" type="number" min="10" />
+                </div>
+                <div class="settings-row">
+                  <label for="set-max-fail">Max failures</label>
+                  <input id="set-max-fail" name="proxy_max_failures" type="number" min="1" />
+                </div>
               </div>
-              <div class="field field-sm">
-                <label for="set-max-fail">Max failures before deactivation</label>
-                <input id="set-max-fail" name="proxy_max_failures" type="number" min="1" />
-              </div>
+            </details>
+
+            <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.75rem">
+              <button type="submit" class="btn btn-primary" id="save-settings-btn">Save</button>
+              <span id="settings-msg" class="settings-msg"></span>
             </div>
 
-          </fieldset>
-
-          <div class="form-actions">
-            <button type="submit" class="btn-primary" id="save-settings-btn">Save Changes</button>
-            <span id="settings-msg" class="field-msg"></span>
-          </div>
-
-        </form>
+          </form>
+        </div>
       </div>
 
-      <!-- API Quick Reference -->
+      <!-- API Reference -->
       <div class="card">
-        <h2>API Quick Reference</h2>
-        <div class="api-table-wrap">
-          <table class="api-table">
-            <thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
+        <div class="card-header"><h2>API Reference</h2></div>
+        <div class="card-body-flush">
+          <table class="api-ref-table">
             <tbody>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs</code></td><td>Submit a job (body: <code>{"url":"…"}</code>)</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/start</code></td><td>Start a queued job</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs</code></td><td>List all jobs</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Get a single job</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/pause</code></td><td>Pause / resume a job</td></tr>
-              <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Cancel a job</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/segments</code></td><td>Per-segment state &amp; progress</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/logs</code></td><td>Job log entries (most-recent-first)</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/download</code></td><td>Download the assembled output file</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/preview</code></td><td>Animated GIF preview (generated on first request)</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/proxies</code></td><td>List active proxies</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies</code></td><td>Add a manual proxy</td></tr>
-              <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/proxies/{id}</code></td><td>Deactivate a proxy</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/bulk</code></td><td>Bulk add from plain-text list (one ip:port per line, Content-Type: text/plain)</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/bulk-json</code></td><td>Bulk add from JSON array <code>[{"ip":…,"port":…}]</code></td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs</code></td><td>Create job</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/start</code></td><td>Start job</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs</code></td><td>List jobs</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Get job</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/retry</code></td><td>Retry job</td></tr>
+              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/jobs/{id}/hide</code></td><td>Hide from downloads</td></tr>
+              <tr><td><span class="method del">DELETE</span></td><td><code>/api/v1/jobs/{id}</code></td><td>Delete job + files</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/stream</code></td><td>Play in browser</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/download</code></td><td>Download file</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/jobs/{id}/preview</code></td><td>GIF preview</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/proxies</code></td><td>List proxies</td></tr>
               <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/spawn</code></td><td>Spawn cloud proxies</td></tr>
-              <tr><td><span class="method post">POST</span></td><td><code>/api/v1/proxies/load-free</code></td><td>Reload free proxy list</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/settings</code></td><td>Get current proxy settings</td></tr>
-              <tr><td><span class="method patch">PATCH</span></td><td><code>/api/v1/settings</code></td><td>Update proxy settings at runtime</td></tr>
-              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/system/health</code></td><td>Health check</td></tr>
-              <tr><td><span class="method ws">WS</span></td><td><code>/ws/events</code></td><td>Real-time job/segment events</td></tr>
+              <tr><td><span class="method get">GET</span></td><td><code>/api/v1/settings</code></td><td>Get settings</td></tr>
+              <tr><td><span class="method patch">PATCH</span></td><td><code>/api/v1/settings</code></td><td>Update settings</td></tr>
+              <tr><td><span class="method ws">WS</span></td><td><code>/ws/events</code></td><td>Real-time events</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-    </div><!-- /tab-settings -->
+    </div>
 
   </main>
 
-  <!-- ── In-browser media player overlay ────────────────────────────── -->
+  <!-- Media player overlay -->
   <div id="media-player-overlay" class="player-overlay" style="display:none"
        onclick="if(event.target===this)closePlayer()">
     <div class="player-modal">
       <div class="player-header">
         <span id="media-player-title" class="player-title"></span>
-        <button class="player-close" onclick="closePlayer()" title="Close (Esc)">✕</button>
+        <button class="player-close" onclick="closePlayer()" title="Close (Esc)">x</button>
       </div>
       <video id="media-player-video" class="player-video" controls preload="metadata"></video>
     </div>

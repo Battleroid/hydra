@@ -210,6 +210,7 @@ class JobRunner:
 
             async with self._session_factory() as session:
                 await JobRepo(session).set_output(self.job_id, str(output_path))
+                await self._persist_job_stats(session)
                 await JobRepo(session).update_status(self.job_id, JobStatus.DONE.value)
                 await session.commit()
             await self._broadcast({
@@ -278,7 +279,7 @@ class JobRunner:
             # Direct (non-segmented) downloads: signed URLs are usually IP-bound
             # and will 403 via a proxy — unless the user explicitly forces proxy use.
             is_direct = stream_format == StreamFormat.UNKNOWN
-            force_proxy = settings.force_proxy
+            force_proxy = config.get("force_proxy", settings.force_proxy)
 
             # For direct downloads, prefer aria2c — but not when forcing proxy.
             if is_direct and not force_proxy and len(pending_segments) == 1 and aria2_dl.is_available():
@@ -473,6 +474,31 @@ class JobRunner:
                 }
             })
         return on_progress
+
+    async def _persist_job_stats(self, session) -> None:
+        """Compute and persist download statistics from segment data."""
+        seg_repo = SegmentRepo(session)
+        all_segs = await seg_repo.get_all(self.job_id)
+        total = len(all_segs)
+        done = sum(1 for s in all_segs if s.state == SegmentState.DONE.value)
+        total_bytes = sum(s.bytes_downloaded for s in all_segs)
+
+        # Compute speed from job timing
+        job = await JobRepo(session).get(self.job_id)
+        avg_bps = 0
+        if job and job.started_at:
+            elapsed = (datetime.utcnow() - job.started_at).total_seconds()
+            if elapsed > 0:
+                avg_bps = int(total_bytes / elapsed)
+
+        await JobRepo(session).set_job_stats(
+            self.job_id,
+            total_segments=total,
+            segments_done=done,
+            total_bytes=total_bytes,
+            avg_speed_bps=avg_bps,
+            peak_speed_bps=0,  # TODO: track peak during download
+        )
 
     async def _log(self, msg: str, level: str = "INFO") -> None:
         try:

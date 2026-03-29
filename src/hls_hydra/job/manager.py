@@ -80,16 +80,25 @@ class JobManager:
         async with self._session_factory() as session:
             return await JobRepo(session).list(limit=limit, offset=offset, status=status)
 
+    async def set_hidden(self, job_id: uuid.UUID, hidden: bool = True) -> None:
+        """Toggle the hidden flag on a job."""
+        async with self._session_factory() as session:
+            await JobRepo(session).set_hidden(job_id, hidden)
+
     async def retry_job(self, job_id: uuid.UUID) -> Job:
-        """Reset a failed job and restart it from scratch."""
+        """Reset a failed or completed job and restart it from scratch."""
         async with self._session_factory() as session:
             repo = JobRepo(session)
             job = await repo.get(job_id)
             if job is None:
                 raise ValueError(f"Job {job_id} not found")
+            if job.status not in (JobStatus.FAILED.value, JobStatus.DONE.value):
+                raise ValueError(f"Job {job_id} is {job.status}, can only retry failed or done jobs")
             from hls_hydra.db.repositories.segment_repo import SegmentRepo
             await SegmentRepo(session).reset_for_retry(job_id)
             job.error_msg = None
+            job.ended_at = None
+            job.hidden = False
             await repo.update_status(job_id, "pending")
             await session.commit()
             await session.refresh(job)

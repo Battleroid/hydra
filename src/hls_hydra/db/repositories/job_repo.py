@@ -122,3 +122,32 @@ class JobRepo:
             raise ValueError(f"Job {job_id} not found")
         job.drm_protected = True
         await self._session.commit()
+
+    async def set_hidden(self, job_id: uuid.UUID, hidden: bool = True) -> None:
+        """Toggle the hidden flag (clear from downloads without deleting on disk)."""
+        job = await self.get(job_id)
+        if job is None:
+            raise ValueError(f"Job {job_id} not found")
+        job.hidden = hidden
+        await self._session.commit()
+
+    async def set_job_stats(
+        self,
+        job_id: uuid.UUID,
+        *,
+        total_segments: int = 0,
+        segments_done: int = 0,
+        total_bytes: int = 0,
+        avg_speed_bps: int = 0,
+        peak_speed_bps: int = 0,
+    ) -> None:
+        """Persist final download statistics on the job row."""
+        job = await self.get(job_id)
+        if job is None:
+            raise ValueError(f"Job {job_id} not found")
+        job.total_segments = total_segments
+        job.segments_done = segments_done
+        job.total_bytes = total_bytes
+        job.avg_speed_bps = avg_speed_bps
+        job.peak_speed_bps = peak_speed_bps
+        await self._session.commit()

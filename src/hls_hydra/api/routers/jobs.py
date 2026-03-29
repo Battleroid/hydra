@@ -72,6 +72,12 @@ class JobResponse(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     error_msg: str | None
+    total_segments: int
+    segments_done: int
+    total_bytes: int
+    avg_speed_bps: int
+    peak_speed_bps: int
+    hidden: bool
 
     @classmethod
     def from_orm(cls, job) -> "JobResponse":
@@ -88,6 +94,12 @@ class JobResponse(BaseModel):
             started_at=job.started_at,
             ended_at=job.ended_at,
             error_msg=job.error_msg,
+            total_segments=getattr(job, "total_segments", 0) or 0,
+            segments_done=getattr(job, "segments_done", 0) or 0,
+            total_bytes=getattr(job, "total_bytes", 0) or 0,
+            avg_speed_bps=getattr(job, "avg_speed_bps", 0) or 0,
+            peak_speed_bps=getattr(job, "peak_speed_bps", 0) or 0,
+            hidden=getattr(job, "hidden", False) or False,
         )
 
 
@@ -159,9 +171,12 @@ async def list_jobs(
     limit: int = 100,
     offset: int = 0,
     status_filter: str | None = None,
+    exclude_hidden: bool = False,
     mgr: JobManager = Depends(get_job_manager),
 ):
     jobs = await mgr.list_jobs(limit=limit, offset=offset, status=status_filter)
+    if exclude_hidden:
+        jobs = [j for j in jobs if not getattr(j, "hidden", False)]
     return [JobResponse.from_orm(j) for j in jobs]
 
 
@@ -231,7 +246,7 @@ async def delete_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manage
 
 @router.post("/{job_id}/retry", response_model=JobResponse)
 async def retry_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
-    """Reset a failed job and restart it."""
+    """Reset a failed or completed job and restart it."""
     try:
         job = await mgr.retry_job(job_id)
     except ValueError as e:
@@ -239,6 +254,24 @@ async def retry_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager
     except Exception as e:
         raise HTTPException(status_code=409, detail=str(e))
     return JobResponse.from_orm(job)
+
+
+@router.post("/{job_id}/hide", status_code=status.HTTP_204_NO_CONTENT)
+async def hide_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Clear a job from the downloads view without deleting its file on disk."""
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await mgr.set_hidden(job_id, True)
+
+
+@router.post("/{job_id}/unhide", status_code=status.HTTP_204_NO_CONTENT)
+async def unhide_job(job_id: uuid.UUID, mgr: JobManager = Depends(get_job_manager)):
+    """Restore a hidden job to the downloads view."""
+    job = await mgr.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await mgr.set_hidden(job_id, False)
 
 
 def _parse_fps(fps_str: str) -> float | None:

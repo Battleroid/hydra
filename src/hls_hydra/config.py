@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     force_proxy: bool = False
     # yt-dlp-style output path template, relative to output_dir.
     # Tokens: %(id)s %(title)s %(uploader)s %(domain)s %(ext)s %(date)s %(timestamp)s %(format)s
-    output_template: str = "%(id)s/output.%(ext)s"
+    output_template: str = "%(domain)s/%(id)s_%(title)s.%(ext)s"
 
     # Proxy settings
     proxy_health_check_interval: int = 60
