@@ -802,13 +802,15 @@ function _renderDetailContent(job, segments, logs, jobId) {
   const retryBtn = (job.status === "done" || job.status === "failed")
     ? `<button class="btn btn-sm" onclick="retryJob('${jobId}')">Retry</button>` : "";
 
-  // Media row with preview + actions (for completed jobs)
+  // Media row: preview thumbnail + inline action buttons (always shown for done jobs)
   let mediaRowHtml = "";
   if (isDone) {
     mediaRowHtml = `
       <div class="detail-media-row">
-        <div class="detail-preview"><img src="${API}/jobs/${jobId}/preview" onerror="this.style.display='none'" alt="preview" /></div>
-        <div class="detail-media-actions">${playBtn} ${downloadBtn} ${retryBtn}</div>
+        <div class="detail-preview">
+          <img src="${API}/jobs/${jobId}/preview" onerror="this.parentElement.innerHTML='<div class=\\"detail-preview-placeholder\\">No preview</div>'" alt="preview" />
+        </div>
+        <div class="detail-media-actions">${playBtn}${downloadBtn}${retryBtn}</div>
       </div>`;
   }
 
@@ -924,7 +926,8 @@ function fmtDuration(s) {
 
 function _buildSpeedStats(jobId, history, totalSegBytes, job) {
   const latest = history[history.length - 1];
-  const totalBytes = latest?.totalBytes ?? totalSegBytes;
+  // Prefer WS-live data, fall back to persisted DB stats, then segment bytes
+  const totalBytes = latest?.totalBytes ?? job.total_bytes ?? totalSegBytes;
   const elapsedS   = latest?.elapsedS;
   const curSpeed   = latest?.bps ?? 0;
 
@@ -938,31 +941,35 @@ function _buildSpeedStats(jobId, history, totalSegBytes, job) {
     elapsed = fmtDuration((Date.now() - new Date(job.started_at)) / 1000);
   }
 
-  // Average speed over whole job (from history or derived)
-  let avgSpeedHtml = "—";
+  // Average speed: from live history, or from persisted avg_speed_bps
+  let avgSpeed = 0;
   if (history.length >= 2) {
     const spanMs = history[history.length - 1].t - history[0].t;
-    if (spanMs > 0) {
-      const totalInHistory = history.reduce((a, h) => a + (h.totalBytes || 0), 0) / history.length;
-      avgSpeedHtml = formatSpeed(totalBytes / (spanMs / 1000));
-    }
-  } else if (totalBytes > 0 && elapsedS > 0) {
-    avgSpeedHtml = formatSpeed(totalBytes / elapsedS);
+    if (spanMs > 0) avgSpeed = (totalBytes / (spanMs / 1000));
   }
+  if (!avgSpeed && job.avg_speed_bps) avgSpeed = job.avg_speed_bps;
+
+  const peakSpeed = history.length > 0
+    ? Math.max(...history.map(h => h.bps))
+    : (job.peak_speed_bps || 0);
 
   const statsHtml = `
     <div class="speed-stats-row" id="speed-stats-${jobId}">
       <div class="speed-stat">
-        <span class="speed-stat-label">Current Rate</span>
+        <span class="speed-stat-label">Current</span>
         <span class="speed-stat-value">${formatSpeed(curSpeed)}</span>
       </div>
       <div class="speed-stat">
-        <span class="speed-stat-label">Avg Rate</span>
-        <span class="speed-stat-value">${avgSpeedHtml}</span>
+        <span class="speed-stat-label">Avg</span>
+        <span class="speed-stat-value">${avgSpeed ? formatSpeed(avgSpeed) : "—"}</span>
+      </div>
+      <div class="speed-stat">
+        <span class="speed-stat-label">Peak</span>
+        <span class="speed-stat-value">${peakSpeed ? formatSpeed(peakSpeed) : "—"}</span>
       </div>
       <div class="speed-stat">
         <span class="speed-stat-label">Downloaded</span>
-        <span class="speed-stat-value">${fmtBytes(totalBytes)}</span>
+        <span class="speed-stat-value">${totalBytes ? fmtBytes(totalBytes) : "—"}</span>
       </div>
       <div class="speed-stat">
         <span class="speed-stat-label">Elapsed</span>
@@ -970,11 +977,12 @@ function _buildSpeedStats(jobId, history, totalSegBytes, job) {
       </div>
     </div>`;
 
+  const peakLabel = peakSpeed ? `peak: ${formatSpeed(peakSpeed)}` : (history.length === 0 && job.status !== "running" ? "no live data" : "");
   const chartHtml = `
     <div class="speed-chart-wrap" id="speed-chart-${jobId}">
       <div class="speed-chart-label">
-        <span>Download rate over time</span>
-        <span>${history.length > 0 ? `peak: ${formatSpeed(Math.max(...history.map(h => h.bps)))}` : ""}</span>
+        <span>Download rate</span>
+        <span>${peakLabel}</span>
       </div>
       ${renderSparkline(history, jobId)}
     </div>`;
@@ -983,10 +991,11 @@ function _buildSpeedStats(jobId, history, totalSegBytes, job) {
 }
 
 function renderSparkline(history, jobId) {
-  const W = 500, H = 48, pad = 4;
+  const W = 500, H = 64, pad = 4;
   if (history.length < 2) {
     return `<svg class="sparkline" viewBox="0 0 ${W} ${H}">
-      <text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="var(--text-muted)" font-size="11">No data yet</text>
+      <line x1="${pad}" y1="${H/2}" x2="${W-pad}" y2="${H/2}" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4"/>
+      <text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="monospace">no data — chart updates live during download</text>
     </svg>`;
   }
 
@@ -1037,9 +1046,16 @@ function _liveUpdateDetailSpeed(jobId) {
 
   if (chartEl && history.length >= 2) {
     const labelEl = chartEl.querySelector(".speed-chart-label span:last-child");
-    if (labelEl) labelEl.textContent = `peak: ${formatSpeed(Math.max(...history.map(h => h.bps)))}`;
+    const peak = Math.max(...history.map(h => h.bps));
+    if (labelEl) labelEl.textContent = `peak: ${formatSpeed(peak)}`;
+    // Replace SVG via innerHTML on a wrapper to avoid detached-element issues
+    const svgWrap = chartEl.querySelector("svg")?.parentElement ?? chartEl;
     const svgEl = chartEl.querySelector("svg");
-    if (svgEl) svgEl.outerHTML = renderSparkline(history, jobId);
+    if (svgEl) {
+      const newSvg = document.createElement("div");
+      newSvg.innerHTML = renderSparkline(history, jobId);
+      svgEl.replaceWith(newSvg.firstElementChild);
+    }
   }
 }
 

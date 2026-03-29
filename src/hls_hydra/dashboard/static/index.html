@@ -85,13 +85,13 @@
       <div class="card">
         <div class="card-header">
           <h2>Jobs</h2>
-          <div id="job-stats-bar" class="job-stats-bar"></div>
-          <div style="display:flex;gap:0.3rem;align-items:center">
+          <div style="display:flex;gap:0.3rem;align-items:center;margin-left:auto">
             <button id="retry-all-btn" class="btn btn-sm" style="display:none" onclick="retryAllFailed()">Retry Failed</button>
             <button id="retry-all-done-btn" class="btn btn-sm" style="display:none" onclick="retryAllFailed(true)">Retry All</button>
             <button class="btn btn-sm" onclick="loadJobs()">Refresh</button>
           </div>
         </div>
+        <div id="job-stats-bar" class="job-filter-bar"></div>
         <div class="card-body-flush">
           <table class="jobs-table" id="jobs-table">
             <thead>

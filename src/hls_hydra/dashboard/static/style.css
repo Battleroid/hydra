@@ -167,8 +167,8 @@ header h1 .accent { color: var(--color-running); }
 /* ── Main content ──────────────────────────────────────────────────────── */
 
 main {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
   padding: 1.5rem;
 }
 
@@ -396,8 +396,20 @@ details.settings-group > .settings-body {
 .bulk-result-summary { font-weight: 600; }
 .error-inline { color: var(--color-failed); font-size: 0.8rem; }
 
-/* ── Stats bar ─────────────────────────────────────────────────────────── */
+/* ── Stats / filter bar ─────────────────────────────────────────────────── */
 
+/* Sits below the card header as a dedicated filter strip */
+.job-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--border-dim);
+  background: var(--bg);          /* visually distinct from card surface */
+}
+
+/* Legacy: keep job-stats-bar for JS compatibility */
 .job-stats-bar {
   display: flex;
   flex-wrap: wrap;
@@ -406,17 +418,24 @@ details.settings-group > .settings-body {
 }
 
 .tally-pill {
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.55rem;
   cursor: pointer;
   border: 1px solid transparent;
   color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: var(--surface);
 }
-.tally-pill:hover { color: var(--text); }
+.tally-pill:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
 .tally-pill.active {
   border-color: currentColor;
   color: var(--text-bright);
+  background: var(--surface-hover);
 }
 .tally-pill.running { color: var(--color-running); }
 .tally-pill.pending  { color: var(--color-pending); }
@@ -424,16 +443,16 @@ details.settings-group > .settings-body {
 .tally-pill.failed   { color: var(--color-failed); }
 .tally-pill.paused   { color: var(--color-paused); }
 .tally-pill.cancelled { color: var(--color-cancelled); }
-.tally-pill.active.running { border-color: var(--color-running); }
-.tally-pill.active.pending  { border-color: var(--color-pending); }
-.tally-pill.active.done     { border-color: var(--color-done); }
-.tally-pill.active.failed   { border-color: var(--color-failed); }
-.tally-pill.active.paused   { border-color: var(--color-paused); }
+.tally-pill.active.running { border-color: var(--color-running); background: color-mix(in srgb, var(--color-running) 8%, var(--surface)); }
+.tally-pill.active.pending  { border-color: var(--color-pending);  background: color-mix(in srgb, var(--color-pending)  8%, var(--surface)); }
+.tally-pill.active.done     { border-color: var(--color-done);     background: color-mix(in srgb, var(--color-done)     8%, var(--surface)); }
+.tally-pill.active.failed   { border-color: var(--color-failed);   background: color-mix(in srgb, var(--color-failed)   8%, var(--surface)); }
+.tally-pill.active.paused   { border-color: var(--color-paused);   background: color-mix(in srgb, var(--color-paused)   8%, var(--surface)); }
 
 .tally-speed {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   color: var(--color-running);
-  font-weight: 600;
+  font-weight: 700;
   margin-left: auto;
 }
 
@@ -600,24 +619,53 @@ details.settings-group > .settings-body {
 
 .detail-media-row {
   display: flex;
-  gap: 1rem;
-  align-items: center;
+  gap: 0;
+  align-items: stretch;
   margin-bottom: 0.75rem;
-  padding: 0.5rem;
-  border: 1px solid var(--border-dim);
+  border: var(--bw) solid var(--border);
 }
 .detail-preview {
-  width: 120px;
+  width: 140px;
   flex-shrink: 0;
+  border-right: 1px solid var(--border-dim);
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
 }
 .detail-preview img {
   width: 100%;
+  height: 100%;
+  object-fit: cover;
   display: block;
+}
+.detail-preview-placeholder {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  text-align: center;
+  padding: 1rem;
 }
 .detail-media-actions {
   display: flex;
-  gap: 0.5rem;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+}
+.detail-media-actions .btn,
+.detail-media-actions .btn-sm {
+  border: none;
+  border-right: 1px solid var(--border-dim);
+  border-radius: 0;
+  padding: 0 1.2rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  display: flex;
   align-items: center;
+}
+.detail-media-actions .btn:last-child,
+.detail-media-actions .btn-sm:last-child {
+  border-right: none;
 }
 
 .speed-stats-row {
@@ -668,7 +716,30 @@ details.settings-group > .settings-body {
   word-break: break-all;
 }
 
-/* Speed chart (SVG sparkline) */
+/* Speed chart tile */
+.speed-chart-wrap {
+  border: var(--bw) solid var(--border);
+  background: var(--surface);
+  margin-bottom: 0.75rem;
+}
+.speed-chart-label {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-dim);
+  font-weight: 600;
+}
+.speed-chart-wrap svg.sparkline {
+  width: 100%;
+  height: 64px;
+  display: block;
+}
+
+/* Legacy alias */
 .speed-chart-container {
   margin-bottom: 0.75rem;
   position: relative;
@@ -1015,8 +1086,11 @@ details.settings-group > .settings-body {
   .settings-row { flex-direction: column; align-items: stretch; }
   .settings-row label { min-width: 0; }
 
-  .detail-media-row { flex-direction: column; align-items: stretch; }
-  .detail-preview { width: 100%; }
+  .detail-media-row { flex-direction: column; }
+  .detail-preview { width: 100%; height: 120px; border-right: none; border-bottom: 1px solid var(--border-dim); }
+  .detail-media-actions { flex-direction: row; flex-wrap: wrap; }
+  .detail-media-actions .btn,
+  .detail-media-actions .btn-sm { border-right: 1px solid var(--border-dim); border-bottom: none; padding: 0.5rem 1rem; }
 }
 
 @media (max-width: 480px) {
