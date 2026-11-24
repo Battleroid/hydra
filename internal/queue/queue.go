@@ -127,6 +127,16 @@ type Download interface {
 // Downloader starts downloads.
 type Downloader func(jobID string, in DownloadInput, sink Sink) Download
 
+// PieceMaps is a download's piece map (media.Job.Pieces): live while it
+// runs, final after.
+type PieceMaps interface {
+	Snapshot() *core.PieceMap
+	Piece(track, i int) (core.PieceInfo, bool)
+}
+
+// keptPieceMaps is how many finished jobs' piece maps stay in memory.
+const keptPieceMaps = 64
+
 /* ------------------------------------------------------------------ */
 /* manager                                                             */
 /* ------------------------------------------------------------------ */
@@ -187,6 +197,11 @@ type Manager struct {
 	// ipBound remembers hosts whose links turned out IP-bound, so their
 	// next spread jobs start in single mode. Guarded by mu.
 	ipBound map[string]time.Time
+
+	// pieceMaps are the latest download's piece map per job (kept for the
+	// last keptPieceMaps jobs, in pieceOrder). Guarded by mu.
+	pieceMaps  map[string]PieceMaps
+	pieceOrder []string
 }
 
 // ipBoundMemory is how long a host stays marked IP-bound.
@@ -245,6 +260,8 @@ func New(o Options) *Manager {
 		progress: map[string]core.Progress{},
 		bus:      newBroker(),
 		ipBound:  map[string]time.Time{},
+
+		pieceMaps: map[string]PieceMaps{},
 	}
 	m.logs = newLogWriter(o.Store, m.bus, o.Logf)
 	return m
@@ -615,6 +632,9 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 			Resolved: res, RelPath: rel, Overwrite: overwrite, Proxy: proxy,
 			Quality: quality, SkipAds: skipAds, PoolMode: mode, Pool: sess,
 		}, &sink{m: m, job: j, scrub: scrub})
+		if src, ok := dl.(interface{ Pieces() PieceMaps }); ok {
+			m.keepPieces(j.ID, src.Pieces())
+		}
 		r.mu.Lock()
 		r.dl = dl
 		if r.paused {
@@ -764,6 +784,12 @@ func (s *sink) Progress(p core.Progress) {
 	s.m.progress[s.job.ID] = p
 	s.m.mu.Unlock()
 	s.m.bus.publish(core.Event{Type: "progress", JobID: s.job.ID, Progress: &p})
+}
+
+// Pieces forwards a piece-map delta (media.PieceSink). Carriers are proxy
+// host:port only, never credentials.
+func (s *sink) Pieces(d *core.PieceDelta) {
+	s.m.bus.publish(core.Event{Type: "pieces", JobID: s.job.ID, Pieces: d})
 }
 
 func (s *sink) Log(level, msg string) {
@@ -1040,11 +1066,71 @@ func (m *Manager) Delete(ctx context.Context, id string, removeFile bool) error 
 		}
 	}
 	m.logs.drop(id)
+	m.dropPieces(id)
 	if err := m.o.Store.DeleteJob(ctx, id); err != nil {
 		return err
 	}
 	m.bus.publish(core.Event{Type: "removed", JobID: id})
 	return nil
+}
+
+// keepPieces records a job's current piece map, dropping the oldest
+// finished job's beyond keptPieceMaps.
+func (m *Manager) keepPieces(id string, src PieceMaps) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.pieceMaps[id]; !ok {
+		m.pieceOrder = append(m.pieceOrder, id)
+	}
+	m.pieceMaps[id] = src
+	for len(m.pieceOrder) > keptPieceMaps {
+		old := m.pieceOrder[0]
+		if _, running := m.active[old]; running {
+			break
+		}
+		m.pieceOrder = m.pieceOrder[1:]
+		delete(m.pieceMaps, old)
+	}
+}
+
+func (m *Manager) dropPieces(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pieceMaps, id)
+	for i, x := range m.pieceOrder {
+		if x == id {
+			m.pieceOrder = append(m.pieceOrder[:i], m.pieceOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// Pieces returns a job's piece map: its running download's, or the last
+// one's (in memory only; a restart forgets them). ErrNotFound when there is
+// none.
+func (m *Manager) Pieces(_ context.Context, id string) (*core.PieceMap, error) {
+	m.mu.Lock()
+	src := m.pieceMaps[id]
+	m.mu.Unlock()
+	if src == nil {
+		return nil, fmt.Errorf("%w: no piece map for job %s", core.ErrNotFound, id)
+	}
+	return src.Snapshot(), nil
+}
+
+// Piece returns one piece of a job's map in detail.
+func (m *Manager) Piece(_ context.Context, id string, track, i int) (*core.PieceInfo, error) {
+	m.mu.Lock()
+	src := m.pieceMaps[id]
+	m.mu.Unlock()
+	if src == nil {
+		return nil, fmt.Errorf("%w: no piece map for job %s", core.ErrNotFound, id)
+	}
+	p, ok := src.Piece(track, i)
+	if !ok {
+		return nil, fmt.Errorf("%w: no piece %d in track %d", core.ErrNotFound, i, track)
+	}
+	return &p, nil
 }
 
 // Subscribe streams events.

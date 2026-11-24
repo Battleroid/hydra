@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
 )
 
 /* ------------------------------------------------------------------ */
@@ -234,11 +236,53 @@ func fetchSegmentVia(ctx context.Context, f *fetcher, ps *pieceSet, keys *keyCac
 	if ps != nil {
 		return ps.segment(ctx, seg, decrypt)
 	}
+	seg.pt.begin(seg.pi, core.CarrierDirect)
 	data, err := f.bytes(ctx, seg.URL, seg.ByteRange)
 	if err != nil {
+		seg.pt.fail(seg.pi)
 		return nil, err
 	}
+	n := int64(len(data))
+	seg.pt.add(seg.pi, n)
+	seg.pt.kept(seg.pi, core.CarrierDirect, n)
+	seg.pt.finish(seg.pi, core.CarrierDirect)
 	return decrypt(data)
+}
+
+// trackName names a segment track after its work file: video or audio.
+func trackName(dest string) string {
+	name := strings.TrimSuffix(filepath.Base(dest), ".part")
+	if i := strings.IndexByte(name, '.'); i > 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+// segmentTrack adds a track for a playlist's segments, ads included (shown
+// as skipped), and returns the kept segments tied to their pieces.
+func (j *Job) segmentTrack(name string, all, kept []hlsSegment) []hlsSegment {
+	tk := j.pm.addTrack(name, "seconds", len(all))
+	for i, s := range all {
+		tk.span(i, s.Start, s.Start+s.Duration, 0)
+	}
+	idx := segIndex(all, kept)
+	used := make([]bool, len(all))
+	out := make([]hlsSegment, len(kept))
+	for i, s := range kept {
+		s.pt, s.pi = tk, idx[i]
+		if idx[i] >= 0 {
+			used[idx[i]] = true
+		} else {
+			s.pt = nil
+		}
+		out[i] = s
+	}
+	for i, u := range used {
+		if !u {
+			tk.skip(i)
+		}
+	}
+	return out
 }
 
 /* ------------------------------------------------------------------ */
@@ -353,6 +397,12 @@ func writeRun(j *Job, f *fetcher, keys *keyCache, run []hlsSegment, dest string)
 	if st.Done > 0 || st.Offset > 0 {
 		j.segsDone.Add(int64(st.Done))
 		j.addBytes(int(st.Offset))
+		for _, s := range run[:st.Done] {
+			s.pt.resumed(s.pi, 0)
+		}
+		if st.Done > 0 {
+			run[0].pt.kept(run[0].pi, core.CarrierDisk, st.Offset)
+		}
 		if st.Done > 0 {
 			j.logf("info", "resuming %s: %d of %d segments are already downloaded", filepath.Base(dest), st.Done, len(run))
 		}
@@ -397,6 +447,7 @@ func downloadHLSPlaylist(j *Job, f *fetcher, pl *hlsPlaylist, dest string, drop 
 	if len(segs) == 0 {
 		return nil, errors.New("every segment in this playlist is marked as an ad break; nothing left to download")
 	}
+	segs = j.segmentTrack(trackName(dest), pl.Segments, segs)
 
 	keys := newKeyCache()
 	runs := splitRuns(segs)

@@ -35,6 +35,11 @@ type hlsSegment struct {
 	Init  *hlsSegment // the EXT-X-MAP in force for this segment (fMP4)
 	Ad    bool        // inside an EXT-X-CUE-OUT … CUE-IN break
 	Start float64     // position on the playlist timeline, seconds
+
+	// The segment's place in the job's piece map (nil: not shown, such as
+	// an init segment).
+	pt *pieceTrack
+	pi int
 }
 
 type hlsRendition struct {

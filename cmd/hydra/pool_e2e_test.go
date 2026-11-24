@@ -199,6 +199,12 @@ func TestE2EPoolSpreadDirectAcrossProxies(t *testing.T) {
 	if len(sources) != 4 {
 		t.Errorf("pieces came from %v, want all four proxies", sources)
 	}
+	shares := finalMap(t, e, j.ID, fileSize(t, out))
+	for _, p := range e.fleet {
+		if shares[p.Addr()].Pieces == 0 && shares[p.Addr()].Bytes == 0 {
+			t.Errorf("no share for %s: %+v", p.Addr(), shares)
+		}
+	}
 	logs := e.logs(j.ID)
 	if !strings.Contains(logs, "proxy pool (spread)") || !strings.Contains(logs, "via "+e.fleet[3].Addr()) {
 		t.Errorf("logs lack the pool lines:\n%s", logs)

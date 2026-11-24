@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
 )
 
 const parallelThreshold = 8 << 20 // only split files worth splitting
@@ -106,7 +108,7 @@ func (o *offsetWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func downloadStream(j *Job, f *fetcher, rawURL, dest string, ranges bool) (err error) {
+func downloadStream(j *Job, f *fetcher, rawURL, dest string, ranges bool, size int64) (err error) {
 	file, err := os.Create(dest)
 	if err != nil {
 		return err
@@ -116,18 +118,25 @@ func downloadStream(j *Job, f *fetcher, rawURL, dest string, ranges bool) (err e
 			err = cerr
 		}
 	}()
+	w, tk := j.streamTrack(file, size)
 	reset := func() error {
+		tk.restart(core.CarrierDirect)
 		if err := file.Truncate(0); err != nil {
 			return err
 		}
 		_, err := file.Seek(0, io.SeekStart)
 		return err
 	}
-	if _, err := copyRange(j.ctx, f, rawURL, 0, -1, file, ranges, reset); err != nil {
+	n, err := copyRange(j.ctx, f, rawURL, 0, -1, w, ranges, reset)
+	if err != nil {
 		if j.canceled() {
 			return ErrCanceled
 		}
 		return err
+	}
+	if size <= 0 { // one piece of unknown size: done now
+		tk.kept(0, core.CarrierDirect, n)
+		tk.finish(0, core.CarrierDirect)
 	}
 	return file.Sync()
 }
@@ -152,6 +161,7 @@ func downloadRanged(j *Job, f *fetcher, rawURL, dest string, size int64, parts i
 	chunk := size / int64(parts)
 	var wg sync.WaitGroup
 	errCh := make(chan error, parts)
+	tk := j.pm.addTrack("file", "bytes", parts)
 
 	for i := 0; i < parts; i++ {
 		start := int64(i) * chunk
@@ -159,18 +169,24 @@ func downloadRanged(j *Job, f *fetcher, rawURL, dest string, size int64, parts i
 		if i == parts-1 {
 			end = size - 1
 		}
+		tk.span(i, float64(start), float64(end), end-start+1)
 		wg.Add(1)
-		go func(start, end int64) {
+		go func(i int, start, end int64) {
 			defer wg.Done()
-			n, err := copyRange(ctx, f, rawURL, start, end, file, true, nil)
+			tk.begin(i, core.CarrierDirect)
+			n, err := copyRange(ctx, f, rawURL, start, end, tk.writer(file, i), true, nil)
+			tk.kept(i, core.CarrierDirect, n)
 			if err == nil && n != end-start+1 {
 				err = fmt.Errorf("range %d-%d came back short (%d bytes)", start, end, n)
 			}
 			if err != nil {
+				tk.fail(i)
 				errCh <- err
 				cancel()
+				return
 			}
-		}(start, end)
+			tk.finish(i, core.CarrierDirect)
+		}(i, start, end)
 	}
 
 	wg.Wait()
@@ -241,7 +257,7 @@ func runDirect(j *Job) (string, error) {
 	case ranges && size > parallelThreshold && conc > 1:
 		err = downloadRanged(j, f, rawURL, part, size, conc)
 	default:
-		err = downloadStream(j, f, rawURL, part, ranges)
+		err = downloadStream(j, f, rawURL, part, ranges, size)
 	}
 	if err != nil {
 		return "", err

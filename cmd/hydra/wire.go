@@ -167,8 +167,11 @@ func (d *download) Run(ctx context.Context) (queue.DownloadResult, error) {
 	}
 	return queue.DownloadResult{RelPath: filepath.ToSlash(rel), Size: res.Size, Skipped: res.Skipped}, nil
 }
-func (d *download) Pause()  { d.j.Pause() }
-func (d *download) Resume() { d.j.Resume() }
+func (d *download) Pause() { d.j.Pause() }
+
+// Pieces is the download's piece map (queue.PieceMaps).
+func (d *download) Pieces() queue.PieceMaps { return d.j.Pieces() }
+func (d *download) Resume()                 { d.j.Resume() }
 
 // spreadPieceSize overrides the spread part size (tests: the fixtures are
 // smaller than one 4 MiB part). 0 = automatic.

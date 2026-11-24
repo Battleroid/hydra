@@ -42,6 +42,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
 )
 
 const (
@@ -66,8 +68,9 @@ type pieceSet struct {
 
 	next atomic.Int64 // piece ids for segments
 
-	allDirect bool // DirectPieces: every piece over the job's own route
-	fallback  bool // Spec.DirectFallback
+	allDirect bool        // DirectPieces: every piece over the job's own route
+	fallback  bool        // Spec.DirectFallback
+	track     *pieceTrack // the piece map of the ranged download in progress
 
 	directPieces atomic.Int64 // pieces the job's own route carried
 	directBytes  atomic.Int64
@@ -395,28 +398,42 @@ func (ps *pieceSet) proxyPieces() int {
 // rangeDirect finishes [start+done, end] of a part over the job's own route
 // with its usual retries (copyRange in direct.go). end < 0: the whole file,
 // from the start.
-func (ps *pieceSet) rangeDirect(ctx context.Context, rawURL string, start, done, end int64, w io.WriterAt, reset func() error) (int64, error) {
+func (ps *pieceSet) rangeDirect(ctx context.Context, piece int, rawURL string, start, done, end int64, w io.WriterAt, reset func() error) (int64, error) {
+	tk := ps.track
+	tk.begin(piece, core.CarrierDirect)
 	if end < 0 {
 		if done > 0 {
 			ps.base.uncount(done)
+			tk.discard(piece, done)
 			if err := reset(); err != nil {
 				return 0, err
 			}
 		}
-		n, err := copyRange(ctx, ps.base, rawURL, 0, -1, w, false, reset)
+		n, err := copyRange(ctx, ps.base, rawURL, 0, -1, w, false, func() error {
+			tk.restart("") // nothing was credited yet: a stream is credited when it completes
+			return reset()
+		})
 		if err == nil {
 			ps.directPieces.Add(1)
 			ps.directBytes.Add(n)
+			tk.kept(piece, core.CarrierDirect, n)
+			tk.finish(piece, core.CarrierDirect)
+		} else {
+			tk.fail(piece)
 		}
 		return n, err
 	}
 	n, err := copyRange(ctx, ps.base, rawURL, start+done, end, w, true, nil)
+	tk.kept(piece, core.CarrierDirect, n)
 	if err == nil && start+done+n != end+1 {
 		err = fmt.Errorf("range %d-%d came back short (%d bytes)", start+done, end, n)
 	}
 	if err == nil {
 		ps.directPieces.Add(1)
 		ps.directBytes.Add(n)
+		tk.finish(piece, core.CarrierDirect)
+	} else {
+		tk.fail(piece)
 	}
 	return done + n, err
 }
@@ -424,16 +441,22 @@ func (ps *pieceSet) rangeDirect(ctx context.Context, rawURL string, start, done,
 // segmentDirect fetches a segment over the job's own route, with its usual
 // retries, as a download without the pool would.
 func (ps *pieceSet) segmentDirect(ctx context.Context, seg hlsSegment, decrypt func([]byte) ([]byte, error)) ([]byte, error) {
+	seg.pt.begin(seg.pi, core.CarrierDirect)
 	data, err := ps.base.bytes(ctx, seg.URL, seg.ByteRange)
 	if err != nil {
+		seg.pt.fail(seg.pi)
 		return nil, err
 	}
 	n := int64(len(data))
 	if data, err = decrypt(data); err != nil {
+		seg.pt.fail(seg.pi)
 		return nil, err
 	}
 	ps.directPieces.Add(1)
 	ps.directBytes.Add(n)
+	seg.pt.add(seg.pi, n)
+	seg.pt.kept(seg.pi, core.CarrierDirect, n)
+	seg.pt.finish(seg.pi, core.CarrierDirect)
 	return data, nil
 }
 
@@ -564,8 +587,10 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 	var done int64
 	var lastErr error
 	what := fmt.Sprintf("part %d", piece+1)
+	tk := ps.track
+	w = tk.writer(w, piece)
 	if ps.allDirect {
-		return ps.rangeDirect(ctx, rawURL, start, 0, end, w, reset)
+		return ps.rangeDirect(ctx, piece, rawURL, start, 0, end, w, reset)
 	}
 	var refused refusals
 	b := ps.newBudget()
@@ -576,7 +601,7 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		t, err := ps.begin(ctx, piece, attempt)
 		if err != nil {
 			if ps.goDirect(ctx, err) {
-				return ps.rangeDirect(ctx, rawURL, start, done, end, w, reset)
+				return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
 			}
 			return done, joinTry(lastErr, err)
 		}
@@ -584,7 +609,7 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 			t.finish(ctx, errNoVerdict, 0)
 			if errors.Is(err, errSameProxy) && lastErr != nil {
 				if ps.goDirect(ctx, lastErr) {
-					return ps.rangeDirect(ctx, rawURL, start, done, end, w, reset)
+					return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
 				}
 				return done, lastErr
 			}
@@ -592,16 +617,27 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		}
 		if end < 0 && done > 0 {
 			ps.base.uncount(done)
+			tk.discard(piece, done)
 			if err := reset(); err != nil {
 				t.finish(ctx, err, 0)
 				return 0, err
 			}
 			done = 0
 		}
+		carrier := carrierOf(t.proxy)
+		tk.begin(piece, carrier)
 		n, err := ps.fetchRange(t, rawURL, start+done, end, total, w)
 		done += n
 		err = t.cause(err)
 		t.finish(ctx, ps.judge(t, rawURL, err), n)
+		if err == nil || end >= 0 {
+			tk.kept(piece, carrier, n) // a part keeps what a failed try wrote: the next resumes after it
+		}
+		if err == nil {
+			tk.finish(piece, carrier)
+		} else {
+			tk.fail(piece)
+		}
 		if err == nil {
 			ps.succeeded(t, n)
 			ps.verified(rawURL)
@@ -618,7 +654,7 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		lastErr = err
 	}
 	if ps.goDirect(ctx, fmt.Errorf("%s gave up after %d tries", what, b.total)) {
-		return ps.rangeDirect(ctx, rawURL, start, done, end, w, reset)
+		return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
 	}
 	return done, fmt.Errorf("gave up after %d tries through pool proxies: %w", b.total, lastErr)
 }
@@ -741,6 +777,16 @@ func downloadSpread(j *Job, ps *pieceSet, rawURL, dest string, size int64) (err 
 		}
 	}()
 	partSize, parts := st.PartSize, st.parts()
+	tk := j.pm.addTrack("file", "bytes", parts)
+	for i := range parts {
+		from := int64(i) * partSize
+		to := min(from+partSize, size) - 1
+		tk.span(i, float64(from), float64(to), to-from+1)
+		if st.Done[i] {
+			tk.resumed(i, to-from+1)
+		}
+	}
+	ps.track = tk
 	have, haveParts := st.doneBytes()
 	if haveParts > 0 {
 		j.addBytes(int(have))
@@ -829,6 +875,7 @@ func downloadSpreadStream(j *Job, ps *pieceSet, rawURL, dest string) (err error)
 		_, err := file.Seek(0, io.SeekStart)
 		return err
 	}
+	ps.track = j.pm.addTrack("file", "bytes", 1)
 	if _, err := ps.copyRange(j.ctx, 0, rawURL, 0, -1, -1, file, reset); err != nil {
 		if j.canceled() {
 			return ErrCanceled
@@ -887,6 +934,8 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, decrypt func([]
 			}
 			return nil, err
 		}
+		carrier := carrierOf(t.proxy)
+		seg.pt.begin(seg.pi, carrier)
 		data, n, err := ps.fetchSegment(t, seg)
 		if err == nil {
 			if t.direct {
@@ -897,6 +946,13 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, decrypt func([]
 		}
 		err = t.cause(err)
 		t.finish(ctx, ps.judge(t, seg.URL, err), n)
+		if err == nil {
+			seg.pt.add(seg.pi, n)
+			seg.pt.kept(seg.pi, carrier, n)
+			seg.pt.finish(seg.pi, carrier)
+		} else {
+			seg.pt.fail(seg.pi)
+		}
 		if err == nil {
 			ps.succeeded(t, n)
 			ps.verified(seg.URL)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,6 +52,29 @@ func rangedBytes(site *testsite.Site, path string) map[string]int64 {
 	return out
 }
 
+// finalMap checks a finished spread download's piece map: every part done,
+// and the carriers' shares add up to the file.
+func finalMap(t *testing.T, e *poolE2E, id string, size int64) map[string]core.CarrierShare {
+	t.Helper()
+	m, err := e.q.Pieces(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Final || len(m.Tracks) != 1 || strings.Trim(m.Tracks[0].Cells, "dr") != "" || len(m.Tracks[0].Active) != 0 {
+		t.Fatalf("final map %+v", m)
+	}
+	var sum int64
+	out := map[string]core.CarrierShare{}
+	for _, c := range m.Carriers {
+		sum += c.Bytes
+		out[c.Carrier] = c
+	}
+	if sum != size {
+		t.Fatalf("carrier shares add up to %d, the file is %d: %+v", sum, size, m.Carriers)
+	}
+	return out
+}
+
 func fileSize(t *testing.T, p string) int64 {
 	t.Helper()
 	fi, err := os.Stat(p)
@@ -75,6 +99,9 @@ func TestE2EDirectFallbackWhenEveryProxyDies(t *testing.T) {
 	by := rangedBytes(e.site, testsite.PathMedia)
 	if by["127.0.0.1"] < fileSize(t, out) {
 		t.Errorf("direct carried %d bytes of %d: %v", by["127.0.0.1"], fileSize(t, out), by)
+	}
+	if shares := finalMap(t, e, j.ID, fileSize(t, out)); shares[core.CarrierDirect].Bytes != fileSize(t, out) {
+		t.Errorf("shares %+v", shares)
 	}
 	logs := e.logs(j.ID)
 	if strings.Count(logs, "continuing direct for the pieces they cannot carry") != 1 || !strings.Contains(logs, "direct connection carried") {
@@ -137,6 +164,10 @@ func TestE2EDirectMixSharesThePieces(t *testing.T) {
 	}
 	if by["127.0.0.1"] == 0 || proxied == 0 {
 		t.Fatalf("direct carried %d, proxies %d: %v", by["127.0.0.1"], proxied, by)
+	}
+	shares := finalMap(t, e, j.ID, fileSize(t, out))
+	if shares[core.CarrierDirect].Bytes != by["127.0.0.1"] || len(shares) < 2 {
+		t.Errorf("shares %+v, site saw %v", shares, by)
 	}
 	if logs := e.logs(j.ID); !strings.Contains(logs, "and the direct connection (direct: mix)") || !strings.Contains(logs, "direct connection carried") {
 		t.Errorf("logs:\n%s", logs)
