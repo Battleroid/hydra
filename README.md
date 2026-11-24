@@ -16,7 +16,7 @@ Browser-side downloaders break on the same things, again and again. hydra does t
 
 ## Features
 
-- One-click or `Alt+Shift+D` from any page, or a button over any `<video>` at least 200 px wide.
+- One click or a hotkey (default `Alt+Shift+D`, change it in the script's settings) from any page, or a button over any `<video>` at least 200 px wide.
 - HLS, DASH and progressive downloads; ffmpeg muxing; `yt-dlp` and an optional headless-Chrome sidecar as fallbacks for hard pages.
 - Rule file that routes each download into a folder structure, with a per-site proxy, quality cap and overwrite policy.
 - A proxy pool (free lists, a paste box, `proxies.txt`) that can carry a whole job through one proxy or spread its pieces over many.
@@ -70,7 +70,7 @@ The server fills in its own URL. Open the Violentmonkey menu on any page, choose
 | Trigger | What it does |
 |---|---|
 | Menu: **Send page to Hydra** | Sends the page with every `<video>` and media URL it saw. |
-| `Alt+Shift+D` | Same. |
+| Hotkey (default `Alt+Shift+D`) | Same. Record a different combo, or none, in the script's settings dialog. |
 | **Hydra** button over a video | Sends the page with that video's sources first. |
 
 All requests use `GM_xmlhttpRequest`, so the server needs no CORS headers. After sending, a toast shows `Queued` with the destination path; click it to open the job page.
