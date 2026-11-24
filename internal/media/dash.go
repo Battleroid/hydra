@@ -534,6 +534,17 @@ func downloadDashTrack(j *Job, f *fetcher, track *dashTrack, dest string) error 
 	return writeRun(j, f, newKeyCache(), run, dest)
 }
 
+// loadMPD fetches and parses a manifest, returning it with the URL it was
+// served from: BaseURLs and templates resolve against that, not the request.
+func loadMPD(j *Job, f *fetcher, u string) (*mpdDoc, string, error) {
+	raw, final, err := f.get(j.ctx, u, "", bodyAny)
+	if err != nil {
+		return nil, "", fmt.Errorf("loading manifest: %w", err)
+	}
+	doc, err := parseMPD(raw)
+	return doc, final, err
+}
+
 func runDASH(j *Job) (string, error) {
 	if j.spec.URL == "" {
 		return "", errors.New("no DASH manifest URL")
@@ -544,11 +555,7 @@ func runDASH(j *Job) (string, error) {
 	}
 
 	j.setStage(StageReading)
-	raw, final, err := f.get(j.ctx, j.spec.URL, "", bodyAny)
-	if err != nil {
-		return "", fmt.Errorf("loading manifest: %w", err)
-	}
-	doc, err := parseMPD(raw)
+	doc, final, err := loadMPD(j, f, j.spec.URL)
 	if err != nil {
 		return "", err
 	}

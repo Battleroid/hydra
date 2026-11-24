@@ -289,3 +289,92 @@ func TestDirectDownloadResumesAfterCut(t *testing.T) {
 		t.Fatalf("requests %q, want a resume with %s", ranges, want)
 	}
 }
+
+// Bug 1, DASH: BaseURL and template URLs resolve against the redirected MPD.
+func TestMPDResolvesAgainstRedirectedURL(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/watch/manifest.mpd", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/edge/tok9/manifest.mpd", http.StatusFound)
+	})
+	mux.HandleFunc("/edge/tok9/manifest.mpd", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `<MPD mediaPresentationDuration="PT2S"><BaseURL>media/</BaseURL><Period>
+<AdaptationSet mimeType="video/mp4"><SegmentTemplate duration="1" initialization="init-$RepresentationID$.mp4" media="$RepresentationID$-$Number$.m4s"/>
+<Representation id="v" bandwidth="1" width="2" height="2"/></AdaptationSet></Period></MPD>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	j := testJob(t, Spec{})
+	doc, base, err := loadMPD(j, testFetcher(t, 0), srv.URL+"/watch/manifest.mpd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, d, _ := pickPeriod(doc, "")
+	tr, err := findRepresentation(doc, base, p, d, "", "video", qualityPrefs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := srv.URL + "/edge/tok9/media/v-1.m4s"; tr.Segments[0].URL != want {
+		t.Errorf("segment = %s, want %s", tr.Segments[0].URL, want)
+	}
+	if want := srv.URL + "/edge/tok9/media/init-v.mp4"; tr.Init.URL != want {
+		t.Errorf("init = %s, want %s", tr.Init.URL, want)
+	}
+}
+
+// The ranged (parallel) direct downloader resumes a part that breaks
+// mid-body from where it stopped, within that part's range.
+func TestRangedDownloadResumesPart(t *testing.T) {
+	body := bytes.Repeat([]byte("0123456789abcdef"), 12500) // 200000 bytes
+	const parts = 4
+	chunk := len(body) / parts
+	cutRange := fmt.Sprintf("bytes=%d-%d", chunk, 2*chunk-1)
+	var cut atomic.Bool
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rng := r.Header.Get("Range")
+		mu.Lock()
+		seen = append(seen, rng)
+		mu.Unlock()
+		if rng == cutRange && cut.CompareAndSwap(false, true) {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", chunk, 2*chunk-1, len(body)))
+			w.Header().Set("Content-Length", strconv.Itoa(chunk))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(body[chunk : chunk+chunk/2])
+			w.(http.Flusher).Flush()
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		http.ServeContent(w, r, "f.bin", time.Time{}, bytes.NewReader(body))
+	}))
+	defer srv.Close()
+
+	j := testJob(t, Spec{})
+	f := testFetcher(t, 2)
+	var counted atomic.Int64
+	f.onBytes = func(n int) { counted.Add(int64(n)) }
+	dest := filepath.Join(t.TempDir(), "f.part")
+	if err := downloadRanged(j, f, srv.URL+"/f.bin", dest, int64(len(body)), parts); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(dest)
+	if !bytes.Equal(got, body) {
+		t.Fatal("ranged download corrupted the file")
+	}
+	if counted.Load() != int64(len(body)) {
+		t.Errorf("progress counted %d, want %d", counted.Load(), len(body))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	resume := fmt.Sprintf("bytes=%d-%d", chunk+chunk/2, 2*chunk-1)
+	found := false
+	for _, s := range seen {
+		found = found || s == resume
+	}
+	if !found {
+		t.Fatalf("no resume request %s in %v", resume, seen)
+	}
+}
