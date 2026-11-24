@@ -34,3 +34,18 @@ func TestExampleRules(t *testing.T) {
 		}
 	}
 }
+
+// The example must never route anything through a proxy or the pool: a
+// proxy that isn't running, or an empty pool, fails every job of that rule.
+func TestExampleRulesUseNoProxyOrPool(t *testing.T) {
+	t.Setenv("HYDRA_LIBRARY", "")
+	rs, err := Load("../../deploy/rules.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs.Rules {
+		if r.Proxy != "" || (r.Pool != "" && r.Pool != PoolOff) {
+			t.Errorf("rule %q ships with proxy %q / pool %q", r.Name, r.Proxy, r.Pool)
+		}
+	}
+}

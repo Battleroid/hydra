@@ -63,6 +63,17 @@ rules:
     # (socks5, socks5h, http, https). Handy for a VPN sidecar. Left commented
     # out: a proxy that isn't running fails every fetch for this rule.
     # proxy: socks5://vpn:1080
+    # Optional: use the proxy pool (Proxies page, HYDRA_POOL_*). Default off,
+    # or HYDRA_POOL_DEFAULT for rules that don't say.
+    #   single  one pool proxy carries the whole job, page fetch included
+    #           (for links signed to the IP that loaded the page)
+    #   spread  byte ranges / segments spread over several pool proxies; the
+    #           page is fetched directly. Falls back to single by itself when
+    #           the link turns out to be IP-bound.
+    #   off     never, even if HYDRA_POOL_DEFAULT says otherwise
+    # Not together with proxy: above (that is a validation error). Left
+    # commented out: with an empty pool every job of this rule would fail.
+    # pool: spread
     # Optional: never pick a variant taller than this.
     quality: { maxHeight: 1080 }
     # Optional: don't re-download what you already have.
