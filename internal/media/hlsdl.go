@@ -223,9 +223,10 @@ func fetchSegment(ctx context.Context, f *fetcher, keys *keyCache, seg hlsSegmen
 
 // hlsChoice is a resolved media playlist plus what the master paired with it.
 type hlsChoice struct {
-	pl    *hlsPlaylist
-	audio *hlsRendition  // separate audio rendition for the chosen variant
-	subs  []hlsRendition // the chosen variant's subtitle group
+	pl        *hlsPlaylist
+	audio     *hlsRendition  // separate audio rendition for the chosen variant
+	subs      []hlsRendition // the chosen variant's subtitle group
+	audioOnly bool           // the URL was an audio-only master
 }
 
 func loadHLS(j *Job, f *fetcher, u string) (*hlsPlaylist, error) {
@@ -265,7 +266,7 @@ func resolveHLSMedia(j *Job, f *fetcher, playlistURL string) (*hlsChoice, error)
 		if err != nil {
 			return nil, err
 		}
-		return &hlsChoice{pl: inner}, nil
+		return &hlsChoice{pl: inner, audioOnly: true}, nil
 	}
 	j.logf("info", "picked variant %dx%d @ %d bps", best.Width, best.Height, best.Bandwidth)
 
@@ -436,10 +437,10 @@ func runHLS(j *Job) (string, error) {
 
 	audioURL := j.spec.AudioURL
 	primaryURL := j.spec.VideoURL
-	if primaryURL == "" && audioURL == "" {
-		// Nothing was selected: treat the manifest as the primary track. With
-		// an explicit audio-only selection we must not, or the manifest would
-		// be downloaded a second time as "video".
+	// No explicit video: auto-pick it from the manifest. Not when the manifest
+	// is the audio playlist itself, and not for an audio-only output, or the
+	// sound would be fetched a second time as "video".
+	if primaryURL == "" && j.spec.URL != audioURL && (audioURL == "" || !audioOnlyExt(fallbackExt(j.spec))) {
 		primaryURL = j.spec.URL
 	}
 	if primaryURL == "" && audioURL == "" {
@@ -461,7 +462,9 @@ func runHLS(j *Job) (string, error) {
 		if audioURL == "" && ch.audio != nil && ch.audio.URI != "" {
 			audioURL = ch.audio.URI
 		}
-		videoPl, autoSubs = ch.pl, ch.subs
+		if !ch.audioOnly || audioURL == "" {
+			videoPl, autoSubs = ch.pl, ch.subs
+		}
 	}
 	if audioURL != "" {
 		ch, err := resolveHLSMedia(j, f, audioURL)

@@ -53,6 +53,28 @@ func muxOutput(j *Job, in muxInput) (string, error) {
 		return "", errors.New("ffmpeg is required to combine this stream but was not found (PATH or HYDRA_FFMPEG)")
 	}
 
+	// ffmpeg writes into the work folder and the result is moved into place, so
+	// a failed or canceled mux never leaves a truncated file at the
+	// destination (which, with the replace policy, may hold the old copy).
+	tmp := filepath.Join(filepath.Dir(in.Video), "mux"+filepath.Ext(in.Output))
+	err := runMux(j, ff, in, tmp, embedSubs)
+	if err != nil && embedSubs && !j.canceled() {
+		// A malformed caption file should cost the captions, not the video.
+		j.logf("warn", "mux with subtitles failed (%v); retrying without them", err)
+		err = runMux(j, ff, in, tmp, false)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := moveFile(tmp, in.Output); err != nil {
+		return "", err
+	}
+	j.writeSidecars(in)
+	return in.Output, nil
+}
+
+// runMux runs one ffmpeg -c copy pass from the inputs into out.
+func runMux(j *Job, ff ffmpegInfo, in muxInput, out string, embedSubs bool) error {
 	outExt := strings.ToLower(strings.TrimPrefix(filepath.Ext(in.Output), "."))
 	args := []string{"-hide_banner", "-nostdin", "-y", "-loglevel", "error"}
 
@@ -124,19 +146,19 @@ func muxOutput(j *Job, in muxInput) (string, error) {
 		args = append(args, "-movflags", "+faststart")
 	}
 
-	args = append(args, "-progress", "pipe:1", in.Output)
+	args = append(args, "-progress", "pipe:1", out)
 	j.logf("debug", "ffmpeg %s", strings.Join(args, " "))
 
 	cmd := command(j.ctx, ff.Path, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		return err
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("starting ffmpeg: %w", err)
+		return fmt.Errorf("starting ffmpeg: %w", err)
 	}
 
 	j.pctOverride.Store(0)
@@ -150,8 +172,9 @@ func muxOutput(j *Job, in muxInput) (string, error) {
 
 	if err != nil {
 		j.pctOverride.Store(-1)
+		_ = os.Remove(out)
 		if j.canceled() {
-			return "", ErrCanceled
+			return ErrCanceled
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 800 {
@@ -160,12 +183,9 @@ func muxOutput(j *Job, in muxInput) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		// A failed mux leaves a truncated file behind; the claim cleanup in
-		// Run removes the name itself.
-		return "", fmt.Errorf("ffmpeg failed: %s", msg)
+		return fmt.Errorf("ffmpeg failed: %s", msg)
 	}
-	j.writeSidecars(in)
-	return in.Output, nil
+	return nil
 }
 
 // writeSidecars moves subtitles that were not embedded next to the output.

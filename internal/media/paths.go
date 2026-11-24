@@ -166,3 +166,12 @@ func claimPath(p string) (bool, error) {
 	}
 	return true, f.Close()
 }
+
+// audioOnlyExt reports whether an output extension holds sound only.
+func audioOnlyExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case "m4a", "mka", "mp3", "aac", "opus", "ogg", "oga", "flac", "wav":
+		return true
+	}
+	return false
+}

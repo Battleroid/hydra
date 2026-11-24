@@ -141,11 +141,25 @@ func writeFixturePlaylists(dir string) error {
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Main",DEFAULT=YES,CHANNELS="1",URI="audio/index.m3u8"
 #EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,FRAME-RATE=60,AUDIO="aud"
 missing/index.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x120,FRAME-RATE=20,AUDIO="aud"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="subs/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x120,FRAME-RATE=20,AUDIO="aud",SUBTITLES="subs"
 video/index.m3u8
 `
 	if err := os.WriteFile(filepath.Join(dir, "sep", "master.m3u8"), []byte(master), 0o644); err != nil {
 		return err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "sep", "subs"), 0o755); err != nil {
+		return err
+	}
+	subs := map[string]string{
+		"en.m3u8": "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nen0.vtt\n#EXTINF:1,\nen1.vtt\n#EXT-X-ENDLIST\n",
+		"en0.vtt": "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n00:00:00.100 --> 00:00:00.900\nFirst cue\n",
+		"en1.vtt": "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n00:00:01.100 --> 00:00:01.900\nSecond cue\n",
+	}
+	for name, body := range subs {
+		if err := os.WriteFile(filepath.Join(dir, "sep", "subs", name), []byte(body), 0o644); err != nil {
+			return err
+		}
 	}
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-PLAYLIST-TYPE:VOD\n")
@@ -167,13 +181,19 @@ video/index.m3u8
 	return os.WriteFile(filepath.Join(dir, "splice", "joined.m3u8"), []byte(b.String()), 0o644)
 }
 
-// serveFixtures serves the fixture tree, with /r/<path> redirecting to
-// /<path> so every manifest is reached through a redirect.
+// serveFixtures serves the fixture tree, with /r/<manifest> redirecting to
+// /<manifest>.
 func serveFixtures(t *testing.T, dir string) *httptest.Server {
 	t.Helper()
 	files := http.FileServer(http.Dir(dir))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/r/"); ok {
+			// Only manifests redirect: a segment resolved against the requested
+			// URL instead of the final one lands here and 404s.
+			if !strings.HasSuffix(rest, ".m3u8") && !strings.HasSuffix(rest, ".mpd") {
+				http.NotFound(w, r)
+				return
+			}
 			http.Redirect(w, r, "/"+rest, http.StatusFound)
 			return
 		}
@@ -193,6 +213,11 @@ type probed struct {
 }
 
 func probeFile(t *testing.T, path string) (dur float64, video, audio bool) {
+	dur, video, audio, _ = probeStreams(t, path)
+	return dur, video, audio
+}
+
+func probeStreams(t *testing.T, path string) (dur float64, video, audio, subs bool) {
 	t.Helper()
 	out, err := exec.Command(FFprobePath(), "-v", "error", "-print_format", "json",
 		"-show_entries", "format=duration:stream=codec_type", path).Output()
@@ -207,8 +232,9 @@ func probeFile(t *testing.T, path string) (dur float64, video, audio bool) {
 	for _, s := range p.Streams {
 		video = video || s.CodecType == "video"
 		audio = audio || s.CodecType == "audio"
+		subs = subs || s.CodecType == "subtitle"
 	}
-	return dur, video, audio
+	return dur, video, audio, subs
 }
 
 func runJob(t *testing.T, spec Spec) (Result, *recSink) {
@@ -239,28 +265,35 @@ func TestE2EDownloads(t *testing.T) {
 	dir := fixtures(t)
 	srv := serveFixtures(t, dir)
 	cases := []struct {
-		name  string
-		spec  Spec
-		dur   float64
-		audio bool
+		name               string
+		spec               Spec
+		dur                float64
+		video, audio, subs bool
 	}{
-		{"hls ts via redirect", Spec{Kind: core.KindHLS, URL: srv.URL + "/r/ts/index.m3u8"}, 2, true},
-		{"hls fmp4", Spec{Kind: core.KindHLS, URL: srv.URL + "/fmp4/index.m3u8", Ext: "mkv"}, 2, true},
+		{"hls ts via redirect", Spec{Kind: core.KindHLS, URL: srv.URL + "/r/ts/index.m3u8"}, 2, true, true, false},
+		{"hls fmp4", Spec{Kind: core.KindHLS, URL: srv.URL + "/fmp4/index.m3u8", Ext: "mkv"}, 2, true, true, false},
 		{"hls master separate audio capped", Spec{Kind: core.KindHLS, URL: srv.URL + "/r/sep/master.m3u8",
-			Quality: core.Quality{MaxHeight: 720}}, 2, true},
+			Quality: core.Quality{MaxHeight: 720}}, 2, true, true, false},
 		{"hls explicit tracks", Spec{Kind: core.KindHLS, URL: srv.URL + "/sep/master.m3u8",
-			VideoURL: srv.URL + "/r/sep/video/index.m3u8", AudioURL: srv.URL + "/sep/audio/index.m3u8"}, 2, true},
-		{"dash via redirect", Spec{Kind: core.KindDASH, URL: srv.URL + "/r/dash/manifest.mpd"}, 2, true},
-		{"direct", Spec{Kind: core.KindDirect, URL: srv.URL + "/plain.mp4"}, 2, true},
-		{"direct remux to mkv", Spec{Kind: core.KindDirect, URL: srv.URL + "/plain.mp4", Ext: "mkv", SegmentConcurrency: 1}, 2, true},
+			VideoURL: srv.URL + "/r/sep/video/index.m3u8", AudioURL: srv.URL + "/sep/audio/index.m3u8"}, 2, true, true, false},
+		// Only the audio is explicit: the video is still auto-picked from the master.
+		{"hls explicit audio, auto video", Spec{Kind: core.KindHLS, URL: srv.URL + "/sep/master.m3u8",
+			AudioURL: srv.URL + "/sep/audio/index.m3u8", Quality: core.Quality{MaxHeight: 720}}, 2, true, true, false},
+		{"hls audio only output", Spec{Kind: core.KindHLS, URL: srv.URL + "/sep/master.m3u8",
+			AudioURL: srv.URL + "/sep/audio/index.m3u8", Ext: "m4a"}, 2, false, true, false},
+		{"hls embedded subtitles", Spec{Kind: core.KindHLS, URL: srv.URL + "/r/sep/master.m3u8", Ext: "mkv",
+			Quality: core.Quality{MaxHeight: 720}, EmbedSubtitles: true}, 2, true, true, true},
+		{"dash via redirect", Spec{Kind: core.KindDASH, URL: srv.URL + "/r/dash/manifest.mpd"}, 2, true, true, false},
+		{"direct", Spec{Kind: core.KindDirect, URL: srv.URL + "/plain.mp4"}, 2, true, true, false},
+		{"direct remux to mkv", Spec{Kind: core.KindDirect, URL: srv.URL + "/plain.mp4", Ext: "mkv", SegmentConcurrency: 1}, 2, true, true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			res, sink := runJob(t, c.spec)
-			dur, v, a := probeFile(t, res.Path)
-			if math.Abs(dur-c.dur) > 0.3 || !v || a != c.audio {
-				t.Fatalf("%s: duration %.2f video=%v audio=%v", res.Path, dur, v, a)
+			dur, v, a, s := probeStreams(t, res.Path)
+			if math.Abs(dur-c.dur) > 0.3 || v != c.video || a != c.audio || s != c.subs {
+				t.Fatalf("%s: duration %.2f video=%v audio=%v subs=%v", res.Path, dur, v, a, s)
 			}
 			if res.Size <= 0 || filepath.Ext(res.Path) != "."+strings.TrimPrefix(orDefault(c.spec.Ext, "mp4"), ".") {
 				t.Fatalf("result %+v", res)
@@ -347,5 +380,37 @@ func TestE2EProbeAndThumbnailThroughSOCKS(t *testing.T) {
 	defer ss.mu.Unlock()
 	if len(ss.targets) == 0 || !strings.HasPrefix(ss.targets[0], "fixtures.invalid:") {
 		t.Fatalf("ffmpeg did not go through the proxy: %v", ss.targets)
+	}
+}
+
+// With the replace policy nothing is claimed, so a mux that fails must not
+// truncate the copy already at the destination.
+func TestE2EFailedMuxKeepsReplacedFile(t *testing.T) {
+	needFFmpeg(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".m3u8") {
+			_, _ = fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\ns0.ts\n#EXTINF:1,\ns1.ts\n#EXT-X-ENDLIST\n")
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = w.Write([]byte(strings.Repeat("not a transport stream ", 400)))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "keep.mp4")
+	if err := os.WriteFile(dest, []byte("the old copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewJob("m", Spec{Kind: core.KindHLS, URL: srv.URL + "/p.m3u8", OutputDir: dir, Filename: "keep", Ext: "mp4",
+		Overwrite: core.OverwriteReplace}, nil).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "ffmpeg failed") {
+		t.Fatalf("err = %v, want an ffmpeg failure", err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "the old copy" {
+		t.Fatalf("destination now holds %q", b)
+	}
+	if left := listDir(t, dir); len(left) != 1 {
+		t.Fatalf("left behind %v", left)
 	}
 }
