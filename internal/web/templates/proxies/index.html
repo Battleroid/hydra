@@ -18,6 +18,7 @@ native <details>. Below the phone breakpoint a row becomes a stacked card
   {{if not $d.Available}}
   {{template "page.empty" (dict "icon" "network" "title" "The proxy pool is not available" "body" "This server was started without a proxy pool, so downloads go direct or through their rule's proxy.")}}
   {{else}}
+  {{if $d.Paused}}{{template "pb.notice" (dict "status" "warn" "title" "The proxy pool is switched off" "body" "Every job goes direct, whatever its rule says, and list fetches and health checks are paused. Switch it back on under Settings, Proxy pool.")}}{{end}}
   <div class="pb-tiles app-tiles app-proxy-tiles" id="proxy-stats">
     <div class="pb-tile app-tile"><span class="pb-tile__label">total</span><span class="pb-tile__value" data-stat="total">{{$d.Stats.Total}}</span><span class="pb-tile__delta">{{$d.Stats.Unchecked}} unchecked · {{$d.Stats.Disabled}} disabled</span></div>
     <div class="pb-tile pb-tile--mint app-tile"><span class="pb-tile__label">healthy</span><span class="pb-tile__value" data-stat="healthy">{{$d.Stats.Healthy}}</span></div>

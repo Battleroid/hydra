@@ -313,6 +313,7 @@ type proxyTab struct {
 
 type proxiesData struct {
 	Available bool
+	Paused    bool // the pool exists but is switched off in Settings
 	Stats     ProxyStats
 	Sources   []ProxySource
 	Rows      []proxyRow
@@ -401,6 +402,13 @@ func (s *Server) proxiesData(r *http.Request) (proxiesData, error) {
 	f := parseProxyFilter(r.URL.Query())
 	d := proxiesData{Filter: f, Page: pageNum(r), Filtered: f.State != "" || f.Q != "", Back: proxiesBaseURL, Tab: parseProxyTab(r.URL.Query())}
 	d.NeedDir = f.Dir != proxySorts[f.Sort]
+	if s.d.Settings != nil {
+		for _, sf := range s.d.Settings.Fields(r.Context()) {
+			if sf.Key == "pool.enabled" && sf.Value == "off" {
+				d.Paused = true
+			}
+		}
+	}
 	d.Back = f.tabURL(d.Tab)
 	d.ListsBack = f.tabURL("lists")
 	d.TableBack = f.tabURL("proxies")
