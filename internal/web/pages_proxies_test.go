@@ -365,3 +365,36 @@ func TestProxiesMarkupEscaped(t *testing.T) {
 	_, body := e.get("/proxies", nil)
 	mustNotContain(t, "escaped", body, "<script>alert", "<img src=x")
 }
+
+func TestProxiesTabs(t *testing.T) {
+	e, _ := proxyEnv(t)
+	e.login()
+	// Every section is in the page; ?tab= only chooses which is shown.
+	for tab, hidden := range map[string][]string{
+		"":      {`id="px-panel-add" aria-labelledby="px-tab-add" hidden`, `id="px-panel-lists" aria-labelledby="px-tab-lists" hidden`},
+		"lists": {`id="px-panel-proxies" aria-labelledby="px-tab-proxies" hidden`, `id="px-panel-add" aria-labelledby="px-tab-add" hidden`},
+		"add":   {`id="px-panel-proxies" aria-labelledby="px-tab-proxies" hidden`, `id="px-panel-lists" aria-labelledby="px-tab-lists" hidden`},
+	} {
+		_, body := e.get("/proxies?tab="+tab, nil)
+		mustContain(t, "tab "+tab, body, hidden...)
+		mustContain(t, "tab "+tab, body, `action="/proxies/add"`, `action="/proxies/sources"`, "203.0.113.7:8080")
+	}
+	_, body := e.get("/proxies?tab=lists&state=dead", nil)
+	mustContain(t, "lists back", body, `name="back" value="/proxies?state=dead&amp;tab=lists"`, `href="/proxies?state=dead"`)
+	mustContain(t, "tabs", body, `aria-selected="true" aria-current="page">Lists`)
+	_, body = e.get("/proxies?tab=nonsense", nil)
+	mustContain(t, "unknown tab is the table", body, `id="px-tab-proxies" href="/proxies" aria-selected="true"`)
+}
+
+func TestProxiesRowDetails(t *testing.T) {
+	e, _ := proxyEnv(t)
+	e.login()
+	_, body := e.get("/proxies", nil)
+	// The long error is whole in the row's details; the sources and counts moved there too.
+	mustContain(t, "details", body, `<summary>Details</summary>`, "TLS handshake timeout", "Last error", "Succeeded", "Source")
+	// A carried direction is kept; the natural one is left out.
+	_, body = e.get("/proxies?sort=latency&dir=desc", nil)
+	mustContain(t, "dir", body, `name="dir" value="desc"`, `<option value="latency" selected>`)
+	_, body = e.get("/proxies?sort=latency", nil)
+	mustNotContain(t, "natural dir", body, `name="dir"`)
+}

@@ -1,110 +1,141 @@
 {{/*
-The proxy pool: stat tiles, the proxy table (filter, sort and pages are
-query parameters, so it all works without script), the paste box and the
-free-list sources. Every action is a plain POST that flashes and comes back
-to the same view (the "back" field). js/proxies.js only adds conveniences.
+The proxy pool in three sections, chosen by ?tab= so each is a plain link and
+works without script: the table (filter, sort and pages are query
+parameters too), the paste box, and the free-list sources. Every panel is in
+the page; only the chosen one is shown. Every action is a plain POST that
+flashes and comes back to the same view (the "back" field). js/proxies.js
+only adds conveniences.
+
+The table keeps five columns you scan by. Source, the success and failure
+counts, throughput and the whole error sit in each row's Details, which is a
+native <details>. Below the phone breakpoint a row becomes a stacked card
+(css/proxies.css); the .app-k labels are only shown there.
 */}}
-{{define "content"}}{{$d := .Data}}{{$fields := list (dict "name" "_csrf" "value" $.CSRF) (dict "name" "back" "value" $d.Back)}}
+{{define "content"}}{{$d := .Data}}{{$csrf := .CSRF}}{{$fields := list (dict "name" "_csrf" "value" $csrf) (dict "name" "back" "value" $d.Back)}}
 <section class="app-page" data-proxies>
   {{template "page.head" (dict "title" "Proxies" "meta" (list (print $d.All " " (plural $d.All "proxy" "proxies")) (print (len $d.Sources) " " (plural (len $d.Sources) "list" "lists"))) "actions" (list (and $d.Available $d.All (dict "label" "Check all now" "icon" "refresh" "post" "/proxies/check" "fields" $fields))))}}
 
   {{if not $d.Available}}
   {{template "page.empty" (dict "icon" "network" "title" "The proxy pool is not available" "body" "This server was started without a proxy pool, so downloads go direct or through their rule's proxy.")}}
   {{else}}
-  <div class="pb-tiles app-tiles" id="proxy-stats">
+  <div class="pb-tiles app-tiles app-proxy-tiles" id="proxy-stats">
     <div class="pb-tile app-tile"><span class="pb-tile__label">total</span><span class="pb-tile__value" data-stat="total">{{$d.Stats.Total}}</span><span class="pb-tile__delta">{{$d.Stats.Unchecked}} unchecked · {{$d.Stats.Disabled}} disabled</span></div>
     <div class="pb-tile pb-tile--mint app-tile"><span class="pb-tile__label">healthy</span><span class="pb-tile__value" data-stat="healthy">{{$d.Stats.Healthy}}</span></div>
     <div class="pb-tile app-tile{{if $d.Stats.Cooling}} pb-tile--yellow{{end}}"><span class="pb-tile__label">cooling</span><span class="pb-tile__value" data-stat="cooling">{{$d.Stats.Cooling}}</span></div>
     <div class="pb-tile app-tile{{if $d.Stats.Dead}} pb-tile--red{{end}}"><span class="pb-tile__label">dead</span><span class="pb-tile__value" data-stat="dead">{{$d.Stats.Dead}}</span></div>
-    <div class="pb-tile pb-tile--accent app-tile"><span class="pb-tile__label">in use</span><span class="pb-tile__value" data-stat="inuse">{{$d.Stats.InUse}}</span></div>
+    <div class="pb-tile pb-tile--accent app-tile app-proxy-tiles__inuse"><span class="pb-tile__label">in use</span><span class="pb-tile__value" data-stat="inuse">{{$d.Stats.InUse}}</span></div>
   </div>
 
-  <div class="pb-tablewrap">
-    <form class="app-filter" id="proxies-filter" action="/proxies" method="get" role="search">
-      <div class="pb-toolbar app-toolbar-wrap">
-        <span class="pb-input pb-input--sm app-grow"><span class="pb-icon pb-icon--search" aria-hidden="true"></span><input type="search" name="q" value="{{$d.Filter.Q}}" placeholder="address, source or error" aria-label="Filter proxies" autocomplete="off" spellcheck="false" data-proxies-q></span>
-        <span class="pb-select pb-select--sm"><select name="state" aria-label="State" data-proxies-autosubmit>{{range $d.States}}<option value="{{.Value}}"{{if eq .Value $d.Filter.State}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
-        {{if or (ne $d.Filter.Sort "score") (ne $d.Filter.Dir "desc")}}<input type="hidden" name="sort" value="{{$d.Filter.Sort}}"><input type="hidden" name="dir" value="{{$d.Filter.Dir}}">{{end}}
-        <button class="pb-btn pb-btn--sm" type="submit" data-proxies-apply>{{template "pb.icon" "filter"}}Apply</button>
-        {{if $d.Filtered}}<a class="pb-btn pb-btn--sm pb-btn--ghost" href="/proxies">{{template "pb.icon" "close"}}Clear</a>{{end}}
+  <div class="app-section">
+    <nav class="pb-tabs" role="tablist" aria-label="Proxy pool">
+      {{range $d.Tabs}}<a class="pb-tab" role="tab" id="px-tab-{{.Key}}" href="{{.Href}}" aria-selected="{{.Selected}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}{{if .Counted}} <span class="pb-count">{{.Count}}</span>{{end}}</a>{{end}}
+    </nav>
+
+    {{/* ---- the table ---- */}}
+    <div class="pb-tabpanel" role="tabpanel" id="px-panel-proxies" aria-labelledby="px-tab-proxies"{{if ne $d.Tab "proxies"}} hidden{{end}}>
+      <div class="pb-tablewrap">
+        <form class="app-filter" id="proxies-filter" action="/proxies" method="get" role="search">
+          <div class="pb-toolbar app-toolbar-wrap">
+            <span class="pb-input pb-input--sm app-grow"><span class="pb-icon pb-icon--search" aria-hidden="true"></span><input type="search" name="q" value="{{$d.Filter.Q}}" placeholder="address, source or error" aria-label="Filter proxies" autocomplete="off" spellcheck="false" data-proxies-q></span>
+            <span class="pb-select pb-select--sm"><select name="state" aria-label="State" data-proxies-autosubmit>{{range $d.States}}<option value="{{.Value}}"{{if eq .Value $d.Filter.State}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
+            <span class="pb-select pb-select--sm"><select name="sort" aria-label="Sort by" data-proxies-autosubmit data-proxies-sort>{{range $d.SortOpts}}<option value="{{.Value}}"{{if eq .Value $d.Filter.Sort}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
+            {{if $d.NeedDir}}<input type="hidden" name="dir" value="{{$d.Filter.Dir}}" data-proxies-dir>{{end}}
+            <button class="pb-btn pb-btn--sm" type="submit" data-proxies-apply>{{template "pb.icon" "filter"}}Apply</button>
+            {{if $d.Filtered}}<a class="pb-btn pb-btn--sm pb-btn--ghost" href="/proxies">{{template "pb.icon" "close"}}Clear</a>{{end}}
+          </div>
+        </form>
+
+        {{if not $d.All}}
+        {{template "page.empty" (dict "icon" "network" "title" "No proxies yet" "body" "Paste some under Add proxies, add a list, or keep them in /config/proxies.txt. Each one is checked before a job uses it." "compact" true)}}
+        {{else}}
+        <div class="pb-tablescroll">
+          <table class="pb-table app-cards app-proxies">
+            <thead><tr>
+              {{range $d.Cols}}<th{{with .Class}} class="{{.}}"{{end}} aria-sort="{{.AriaSort}}"><a class="pb-th-sort" href="{{.Href}}">{{.Label}}</a></th>{{end}}
+              <th class="pb-cell-actions"><span class="pb-sr">Actions</span></th>
+            </tr></thead>
+            <tbody>
+              {{range $d.Rows}}<tr data-proxy data-id="{{.ID}}" data-state="{{.State}}"{{if eq .State "disabled"}} class="app-row-muted"{{end}}>
+                <td class="app-cell-fill app-px-addr">
+                  <span class="pb-mono pb-table__name app-px-name">{{.Addr}}</span>{{if .Auth}} <span class="pb-icon pb-icon--lock pb-icon--16" aria-hidden="true" title="has a username and password"></span><span class="pb-sr">with login</span>{{end}}
+                  <span class="app-sub">{{or .Scheme "scheme not detected yet"}}{{if .InUse}} · in use by {{.InUse}}{{end}}</span>
+                  <details class="app-px-more"><summary>Details</summary>
+                    <dl class="app-px-dl">
+                      <div><dt>Source</dt><dd><span class="app-url">{{.Source}}</span></dd></div>
+                      <div><dt>Scheme</dt><dd>{{or .Scheme "not detected yet"}}</dd></div>
+                      <div><dt>Succeeded</dt><dd class="pb-mono">{{.Successes}}</dd></div>
+                      <div><dt>Failed</dt><dd class="pb-mono">{{.Failures}}</dd></div>
+                      {{if gt .BytesPerSec 1.0}}<div><dt>Throughput</dt><dd class="pb-mono">{{.Rate}}</dd></div>{{end}}
+                      {{with .CooldownUntil}}<div><dt>Cooling until</dt><dd>{{template "pb.time" .}}</dd></div>{{end}}
+                      {{with .LastError}}<div><dt>Last error</dt><dd class="app-err app-px-fullerr">{{.}}</dd></div>{{end}}
+                    </dl>
+                  </details>
+                </td>
+                <td class="app-px-state"><span class="app-k">State</span><span>{{template "pb.badge" (dict "status" .Tone "text" .State)}}</span></td>
+                <td class="pb-num pb-mono app-px-num"><span class="app-k">Latency</span><span>{{.Latency}}</span></td>
+                <td class="pb-num pb-mono app-px-num"><span class="app-k">Score</span><span>{{.ScorePct}}%</span></td>
+                <td class="app-px-last"><span class="app-k">Last checked</span><span class="pb-mono app-px-time">{{template "pb.time" .LastChecked}}</span>{{with .LastError}}<span class="app-sub app-err app-px-err" title="{{.}}">{{.}}</span>{{end}}</td>
+                <td class="pb-cell-actions app-px-acts"><div class="app-row-actions">
+                  <form method="post" action="/proxies/{{.PathID}}/check">{{range $fields}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}<button type="submit" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" aria-label="Re-check {{.Addr}}" title="Re-check">{{template "pb.icon" "refresh"}}</button></form>
+                  <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" popovertarget="proxy-{{.ID}}-menu" aria-haspopup="menu" aria-label="Actions for {{.Addr}}">{{template "pb.icon" "more"}}</button>
+                  <div class="pb-menu app-menu" role="menu" id="proxy-{{.ID}}-menu" popover data-align="end" aria-label="Actions for {{.Addr}}">
+                    <button type="button" class="pb-menu__item" role="menuitem" data-copy-value="{{.Addr}}">{{template "pb.icon" "copy"}}<span>Copy address</span></button>
+                    {{if eq .State "disabled"}}{{template "row.item" (dict "label" "Enable" "icon" "play" "post" (print "/proxies/" .PathID "/enable") "fields" $fields)}}
+                    {{else}}{{template "row.item" (dict "label" "Disable" "icon" "pause" "post" (print "/proxies/" .PathID "/disable") "fields" $fields)}}{{end}}
+                    <hr class="pb-menu__sep">
+                    {{template "row.item" (dict "label" "Delete" "icon" "trash" "post" (print "/proxies/" .PathID "/delete") "fields" $fields "confirm" (dict "title" (print "Delete " .Addr "?") "body" "It leaves the pool. A list or proxies.txt that still holds it adds it back on the next refresh; disable it to keep it out." "action" "Delete proxy"))}}
+                  </div>
+                </div></td>
+              </tr>{{else}}
+              {{template "page.emptyrow" (dict "cols" 6 "icon" "search" "title" "No proxies match" "body" "Clear the filter to see every proxy.")}}
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{template "table.foot" (dict "total" $d.Total "one" "proxy" "many" "proxies" "from" $d.From "to" $d.To "page" $d.Page "pages" $d.Pages "href" $d.PagerHref)}}
+        {{end}}
       </div>
-    </form>
-
-    {{if not $d.All}}
-    {{template "page.empty" (dict "icon" "network" "title" "No proxies yet" "body" "Paste some below, add a free list, or keep them in /config/proxies.txt. Each one is checked before a job uses it." "compact" true)}}
-    {{else}}
-    <div class="pb-tablescroll">
-      <table class="pb-table pb-table--compact app-proxies">
-        <thead><tr>
-          {{range $d.Cols}}<th{{with .Class}} class="{{.}}"{{end}} aria-sort="{{.AriaSort}}"><a class="pb-th-sort" href="{{.Href}}">{{.Label}}</a></th>{{end}}
-          <th class="pb-cell-actions"><span class="pb-sr">Actions</span></th>
-        </tr></thead>
-        <tbody>
-          {{range $d.Rows}}<tr data-proxy data-id="{{.ID}}" data-state="{{.State}}"{{if eq .State "disabled"}} class="app-row-muted"{{end}}>
-            <td class="app-cell-fill"><span class="pb-mono pb-table__name">{{.Addr}}</span>{{if .Auth}} <span class="pb-icon pb-icon--lock pb-icon--16" aria-hidden="true" title="has a username and password"></span><span class="pb-sr">with login</span>{{end}}
-              <span class="pb-mono app-sub">{{or .Scheme "scheme not detected yet"}}{{if .InUse}} · in use by {{.InUse}}{{end}}{{if gt .BytesPerSec 1.0}} · {{.Rate}}{{end}}</span>
-              <span class="app-show-xs">{{template "pb.badge" (dict "status" .Tone "text" .State)}}</span>
-              {{with .LastError}}<span class="app-sub app-err pb-truncate" title="{{.}}">{{.}}</span>{{end}}</td>
-            <td class="app-nowrap app-hide-xs">{{template "pb.badge" (dict "status" .Tone "text" .State)}}{{with .CooldownUntil}} <span class="app-sub">until {{template "pb.time" .}}</span>{{end}}</td>
-            <td class="pb-num pb-mono app-nowrap app-hide-xs">{{.Latency}}</td>
-            <td class="pb-num pb-mono app-nowrap">{{.ScorePct}}%</td>
-            <td class="pb-num pb-mono app-hide-sm">{{.Successes}}</td>
-            <td class="pb-num pb-mono app-hide-sm">{{.Failures}}</td>
-            <td class="pb-mono app-hide-lg"><span class="pb-truncate" title="{{.Source}}">{{.Source}}</span></td>
-            <td class="pb-mono app-nowrap app-hide-lg">{{template "pb.time" .LastChecked}}</td>
-            <td class="pb-cell-actions"><div class="app-row-actions">
-              <form method="post" action="/proxies/{{.PathID}}/check">{{range $fields}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}<button type="submit" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" aria-label="Re-check {{.Addr}}" title="Re-check">{{template "pb.icon" "refresh"}}</button></form>
-              <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" popovertarget="proxy-{{.ID}}-menu" aria-haspopup="menu" aria-label="Actions for {{.Addr}}">{{template "pb.icon" "more"}}</button>
-              <div class="pb-menu app-menu" role="menu" id="proxy-{{.ID}}-menu" popover data-align="end" aria-label="Actions for {{.Addr}}">
-                <button type="button" class="pb-menu__item" role="menuitem" data-copy-value="{{.Addr}}">{{template "pb.icon" "copy"}}<span>Copy address</span></button>
-                {{if eq .State "disabled"}}{{template "row.item" (dict "label" "Enable" "icon" "play" "post" (print "/proxies/" .PathID "/enable") "fields" $fields)}}
-                {{else}}{{template "row.item" (dict "label" "Disable" "icon" "pause" "post" (print "/proxies/" .PathID "/disable") "fields" $fields)}}{{end}}
-                <hr class="pb-menu__sep">
-                {{template "row.item" (dict "label" "Delete" "icon" "trash" "post" (print "/proxies/" .PathID "/delete") "fields" $fields "confirm" (dict "title" (print "Delete " .Addr "?") "body" "It leaves the pool. A list or proxies.txt that still holds it adds it back on the next refresh; disable it to keep it out." "action" "Delete proxy"))}}
-              </div>
-            </div></td>
-          </tr>{{else}}
-          {{template "page.emptyrow" (dict "cols" 9 "icon" "search" "title" "No proxies match" "body" "Clear the filter to see every proxy.")}}
-          {{end}}
-        </tbody>
-      </table>
     </div>
-    {{template "table.foot" (dict "total" $d.Total "one" "proxy" "many" "proxies" "from" $d.From "to" $d.To "page" $d.Page "pages" $d.Pages "href" $d.PagerHref)}}
-    {{end}}
+
+    {{/* ---- paste ---- */}}
+    <div class="pb-tabpanel" role="tabpanel" id="px-panel-add" aria-labelledby="px-tab-add"{{if ne $d.Tab "add"}} hidden{{end}}>
+      <section class="pb-fieldset" id="add" aria-labelledby="add-title">
+        <h2 id="add-title">Add proxies</h2>
+        <p class="pb-fieldset__desc">One per line: <span class="pb-code-inline">203.0.113.50:8080</span>, <span class="pb-code-inline">host:3128</span> or <span class="pb-code-inline">socks5://user:pass@host:1080</span> (http, https, socks5, socks5h). Lines without a scheme are detected on the first check; blank lines and # comments are skipped.</p>
+        <form class="app-stack" method="post" action="/proxies/add">
+          <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$d.TableBack}}">
+          <label class="pb-field"><span class="pb-field__label">proxies</span>
+            <span class="pb-input"><textarea name="text" rows="8" placeholder="203.0.113.50:8080&#10;socks5://user:pass@198.51.100.20:1080" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no" data-proxies-paste></textarea></span>
+            <span class="pb-field__help" data-proxies-paste-count>Saved under the manual source, kept across restarts.</span></label>
+          <div class="pb-fieldset__foot"><button type="submit" class="pb-btn pb-btn--primary">{{template "pb.icon" "plus"}}Add to pool</button></div>
+        </form>
+      </section>
+    </div>
+
+    {{/* ---- free lists ---- */}}
+    <div class="pb-tabpanel" role="tabpanel" id="px-panel-lists" aria-labelledby="px-tab-lists"{{if ne $d.Tab "lists"}} hidden{{end}}>
+      <section class="pb-fieldset" id="sources" aria-labelledby="sources-title">
+        <h2 id="sources-title">Free lists</h2>
+        <p class="pb-fieldset__desc">Text files of proxies fetched on a timer, such as the public proxy-list repos. Prefix a URL with <span class="pb-code-inline">socks5=</span> when its bare ip:port lines are SOCKS5.</p>
+        {{if $d.Sources}}<div class="pb-tablescroll"><table class="pb-table app-cards app-lists">
+          <thead><tr><th>List</th><th class="pb-num">Proxies</th><th>Last fetch</th><th class="pb-cell-actions"><span class="pb-sr">Actions</span></th></tr></thead>
+          <tbody>{{range $d.Sources}}<tr data-source>
+            <td class="app-cell-fill app-px-addr"><span class="app-url app-px-url">{{.URL}}</span>{{if .FromEnv}} {{template "pb.badge" (dict "status" "info" "text" "from environment")}}{{end}}
+              <span class="pb-mono app-sub">{{or .Scheme "scheme detected per proxy"}}</span>
+              {{with .LastError}}<span class="app-sub app-err app-px-fullerr">{{.}}</span>{{end}}</td>
+            <td class="pb-num pb-mono app-px-num"><span class="app-k">Proxies</span><span>{{.Count}}</span></td>
+            <td class="app-px-last"><span class="app-k">Last fetch</span>{{if .LastFetch}}<span>{{if .LastError}}{{template "pb.status" (dict "status" "down" "text" "failed")}}{{else}}{{template "pb.status" (dict "status" "ok" "text" "ok")}}{{end}} <span class="pb-mono app-sub">{{template "pb.time" .LastFetch}}</span></span>{{else}}<span class="app-sub">not fetched yet</span>{{end}}</td>
+            <td class="pb-cell-actions app-px-acts">{{if .FromEnv}}<span class="app-sub">set in HYDRA_POOL_SOURCES</span>{{else}}{{template "confirm" (dict "label" "Remove" "icon" "trash" "post" "/proxies/sources/remove" "fields" (list (dict "name" "_csrf" "value" $csrf) (dict "name" "back" "value" $d.ListsBack) (dict "name" "url" "value" .URL)) "title" "Remove this list?" "body" "Proxies that only this list supplied leave the pool. You can add the list again later." "action" "Remove list")}}{{end}}</td>
+          </tr>{{end}}</tbody></table></div>
+        {{else}}{{template "page.empty" (dict "icon" "link" "title" "No lists yet" "body" "None is fetched until you add one here or in HYDRA_POOL_SOURCES." "compact" true)}}{{end}}
+        <form class="pb-fieldset__foot app-tokenform" method="post" action="/proxies/sources">
+          <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$d.ListsBack}}">
+          {{template "pb.field" (dict "label" "list url" "name" "url" "inputmode" "url" "placeholder" "https://example.com/proxies/http.txt" "required" true "private" true "id" "source-url")}}
+          <button type="submit" class="pb-btn">{{template "pb.icon" "plus"}}Add list</button>
+        </form>
+      </section>
+    </div>
   </div>
-
-  <section class="pb-fieldset" id="add" aria-labelledby="add-title">
-    <h2 id="add-title">Add proxies</h2>
-    <p class="pb-fieldset__desc">One per line: <span class="pb-code-inline">203.0.113.50:8080</span>, <span class="pb-code-inline">host:3128</span> or <span class="pb-code-inline">socks5://user:pass@host:1080</span> (http, https, socks5, socks5h). Lines without a scheme are detected on the first check; blank lines and # comments are skipped.</p>
-    <form class="app-stack" method="post" action="/proxies/add">
-      {{range $fields}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}
-      <label class="pb-field"><span class="pb-field__label">proxies</span>
-        <span class="pb-input"><textarea name="text" rows="5" placeholder="203.0.113.50:8080&#10;socks5://user:pass@198.51.100.20:1080" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no" data-proxies-paste></textarea></span>
-        <span class="pb-field__help" data-proxies-paste-count>Saved under the manual source, kept across restarts.</span></label>
-      <div class="pb-fieldset__foot"><button type="submit" class="pb-btn pb-btn--primary">{{template "pb.icon" "plus"}}Add to pool</button></div>
-    </form>
-  </section>
-
-  <section class="pb-fieldset" id="sources" aria-labelledby="sources-title">
-    <h2 id="sources-title">Free lists</h2>
-    <p class="pb-fieldset__desc">Text files of proxies fetched on a timer, such as the public proxy-list repos. Prefix a URL with <span class="pb-code-inline">socks5=</span> when its bare ip:port lines are SOCKS5.</p>
-    {{if $d.Sources}}<div class="pb-tablescroll"><table class="pb-table pb-table--compact">
-      <thead><tr><th>List</th><th class="pb-num">Proxies</th><th class="app-hide-sm">Last fetch</th><th class="pb-cell-actions"><span class="pb-sr">Actions</span></th></tr></thead>
-      <tbody>{{range $d.Sources}}<tr data-source>
-        <td class="app-cell-fill"><span class="pb-mono app-url">{{.URL}}</span>{{if .FromEnv}} {{template "pb.badge" (dict "status" "info" "text" "from environment")}}{{end}}
-          <span class="pb-mono app-sub">{{or .Scheme "scheme detected per proxy"}}</span>
-          {{with .LastError}}<span class="app-sub app-err pb-truncate" title="{{.}}">{{.}}</span>{{end}}</td>
-        <td class="pb-num pb-mono">{{.Count}}</td>
-        <td class="app-nowrap app-hide-sm">{{if .LastFetch}}{{if .LastError}}{{template "pb.status" (dict "status" "down" "text" "failed")}}{{else}}{{template "pb.status" (dict "status" "ok" "text" "ok")}}{{end}} <span class="pb-mono app-sub">{{template "pb.time" .LastFetch}}</span>{{else}}<span class="app-sub">not fetched yet</span>{{end}}</td>
-        <td class="pb-cell-actions">{{if .FromEnv}}<span class="app-sub">set in HYDRA_POOL_SOURCES</span>{{else}}{{template "confirm" (dict "label" "Remove" "icon" "trash" "post" "/proxies/sources/remove" "fields" (list (dict "name" "_csrf" "value" $.CSRF) (dict "name" "back" "value" $d.Back) (dict "name" "url" "value" .URL)) "title" "Remove this list?" "body" "Proxies that only this list supplied leave the pool. You can add the list again later." "action" "Remove list")}}{{end}}</td>
-      </tr>{{end}}</tbody></table></div>
-    {{else}}{{template "page.empty" (dict "icon" "link" "title" "No lists yet" "body" "None is fetched until you add one here or in HYDRA_POOL_SOURCES." "compact" true)}}{{end}}
-    <form class="pb-fieldset__foot app-tokenform" method="post" action="/proxies/sources">
-      {{range $fields}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}
-      {{template "pb.field" (dict "label" "list url" "name" "url" "inputmode" "url" "placeholder" "https://example.com/proxies/http.txt" "required" true "private" true "id" "source-url")}}
-      <button type="submit" class="pb-btn">{{template "pb.icon" "plus"}}Add list</button>
-    </form>
-  </section>
   {{end}}
 </section>
 {{end}}

@@ -71,14 +71,17 @@ kit's own motion already honours it.
 .app-menu form > button { width: 100%; }
 
 /* ---- queue ---- */
-.app-stats { display: grid; gap: var(--space-4); }
+.app-stats { display: grid; gap: var(--space-6); }
+.app-storage { padding: 0 var(--space-1); }
 .app-tiles { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
 @media (max-width: 40rem) {
   .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.app-filter { margin-bottom: var(--space-2); }
+/* The filter form wraps the kit toolbar, so the kit's ".pb-tablewrap > .pb-toolbar" padding does not reach it: the form carries it. */
+.app-filter { margin: 0; padding: var(--space-3) var(--space-4); border-bottom: var(--stroke-1) solid var(--line); }
+.app-filter > .app-toolbar-wrap { padding: 0; }
 .app-toolbar-wrap { flex-wrap: wrap; }
-.app-hidden-toggle { flex: none; padding-right: var(--space-2); }
+.app-hidden-toggle { flex: none; align-items: center; gap: var(--space-2); margin-left: var(--space-2); }
 .app-tile { min-height: 0; padding-bottom: var(--space-4); }
 .app-xs-meta { display: grid; gap: var(--space-1); justify-items: start; margin-top: var(--space-1); }
 .app-prog { display: grid; gap: var(--space-1); min-width: 8rem; }
