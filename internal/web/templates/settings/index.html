@@ -40,10 +40,14 @@
         <p>Adds a button to video pages that sends the page, and the media the page loaded, to this server.</p>
         <ol class="app-steps">
           <li>Install a userscript manager such as Violentmonkey or Tampermonkey.</li>
-          <li>Open <a class="pb-link pb-mono app-url" href="{{$d.UserscriptURL}}">{{$d.UserscriptURL}}</a> and confirm the install.</li>
+          <li>Press <b>Install userscript</b>. The manager opens its install page; confirm it there.</li>
           <li>Paste an API token from above when the script asks for one.</li>
         </ol>
-        <p><a class="pb-btn pb-btn--primary" href="{{$d.UserscriptURL}}">{{template "pb.icon" "download"}}Install userscript</a></p>
+        <div class="app-actions">
+          <a class="pb-btn pb-btn--primary" href="{{$d.UserscriptURL}}">{{template "pb.icon" "download"}}Install userscript</a>
+          <a class="pb-link app-sub" href="{{$d.UserscriptURL}}" download="hydra.user.js">Download .user.js</a>
+        </div>
+        <p class="app-sub">Manager did not pick it up? Paste this address into its “install from URL”: <span class="pb-mono app-url">{{$d.UserscriptURL}}</span></p>
       </section>
 
       <section id="system">
