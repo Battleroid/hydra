@@ -41,6 +41,7 @@ func main() {
 	} else {
 		d.Rules = eng // the real router, on the example rule file
 	}
+	d.Proxies = webtest.NewProxies(300)
 	d.AdminPassword = *password
 	d.PublicURL = *public
 	if d.PublicURL == "" {
