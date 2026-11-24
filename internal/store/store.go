@@ -203,20 +203,96 @@ func (s *Store) GetJob(ctx context.Context, id string) (*core.Job, error) {
 	return scanJob(s.r.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE id = ?`, id))
 }
 
-// Filter narrows ListJobs.
+// Filter narrows and orders ListJobs. Its fields are those of web.JobFilter,
+// in the same order, so queue.Manager.List converts one to the other.
 type Filter struct {
 	Status     []core.Status
-	Host       string
-	Query      string
+	Host       string   // exact host
+	Hosts      []string // any of these hosts
+	NotHosts   []string
+	Rules      []string // any of these rule names (case-insensitive)
+	NotRules   []string
+	Kinds      []string // any of hls, dash, direct; "" is a job with no resolved media yet
+	NotKinds   []string
+	AddedIn    [][2]time.Time // [from, to) created-at windows; a zero end is open. All must hold.
+	AddedNot   [][2]time.Time // none may hold
+	SizeIn     [][2]int64     // [min, max] bytes, inclusive; a negative max is open. All must hold.
+	SizeNot    [][2]int64     // none may hold
+	Query      string         // free text over title, page URL, dest path
+	Terms      []string       // more free text, each its own substring
+	NotTerms   []string       // free text that must not occur
 	ShowHidden bool
+	Sort       string // a key of SortKeys; anything else lists newest first
+	Desc       bool
 	Limit      int
 	Offset     int
 }
 
-// ListJobs returns a page of jobs, newest first, and the total match count.
+// SortKeys are the columns ListJobs can order by, in the order the UI shows them.
+var SortKeys = []string{"title", "host", "status", "size", "dest", "added", "updated"}
+
+// kindExpr is the job's media kind; it matches the jobs_kind index.
+const kindExpr = `COALESCE(json_extract(resolved, '$.kind'), '')`
+
+// statusRank orders statuses by how much they need attention: running, then
+// waiting, then stopped, then finished.
+const statusRank = `CASE status WHEN 'downloading' THEN 0 WHEN 'muxing' THEN 1 WHEN 'resolving' THEN 2
+	WHEN 'queued' THEN 3 WHEN 'paused' THEN 4 WHEN 'failed' THEN 5 WHEN 'done' THEN 6 ELSE 7 END`
+
+// orderBy is the ORDER BY clause for a sort key. The clause is picked from
+// literals; the key is never put into SQL. Unknown keys (and no key) list newest first. Every
+// order ends in the id so that pages never repeat or skip a row.
+func orderBy(key string, desc bool) string {
+	dir := "ASC"
+	if desc {
+		dir = "DESC"
+	}
+	var expr string
+	switch key {
+	case "title":
+		expr = "title COLLATE NOCASE"
+	case "host":
+		expr = "host"
+	case "status":
+		expr = statusRank
+	case "size":
+		expr = "size"
+	case "dest":
+		expr = "dest_path COLLATE NOCASE"
+	case "updated":
+		expr = "updated_at"
+	case "added":
+		return " ORDER BY created_at " + dir + ", id " + dir
+	default: // newest first, whatever the direction
+		return " ORDER BY created_at DESC, id DESC"
+	}
+	// Ties go newest first whichever way the column runs.
+	return " ORDER BY " + expr + " " + dir + ", created_at DESC, id DESC"
+}
+
+// inList is "col IN (?,?)" (or NOT IN) and its arguments.
+func inList(col string, vals []string, not bool) (string, []any) {
+	ph := make([]string, len(vals))
+	args := make([]any, len(vals))
+	for i, v := range vals {
+		ph[i], args[i] = "?", v
+	}
+	op := " IN ("
+	if not {
+		op = " NOT IN ("
+	}
+	return col + op + strings.Join(ph, ",") + ")", args
+}
+
+// ListJobs returns a page of jobs in the filter's order (newest first by
+// default) and the total match count.
 func (s *Store) ListJobs(ctx context.Context, f Filter) ([]core.Job, int, error) {
 	var where []string
 	var args []any
+	add := func(clause string, a ...any) {
+		where = append(where, clause)
+		args = append(args, a...)
+	}
 	if len(f.Status) > 0 {
 		ph := make([]string, len(f.Status))
 		for i, st := range f.Status {
@@ -226,13 +302,82 @@ func (s *Store) ListJobs(ctx context.Context, f Filter) ([]core.Job, int, error)
 		where = append(where, "status IN ("+strings.Join(ph, ",")+")")
 	}
 	if f.Host != "" {
-		where = append(where, "host = ?")
-		args = append(args, f.Host)
+		add("host = ?", f.Host)
 	}
-	if q := strings.TrimSpace(f.Query); q != "" {
-		like := "%" + escapeLike(q) + "%"
-		where = append(where, `(title LIKE ? ESCAPE '\' OR page_url LIKE ? ESCAPE '\' OR dest_path LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like)
+	for _, c := range []struct {
+		col  string
+		vals []string
+		not  bool
+	}{
+		{"host", f.Hosts, false}, {"host", f.NotHosts, true},
+		{"rule COLLATE NOCASE", f.Rules, false}, {"rule COLLATE NOCASE", f.NotRules, true},
+		{kindExpr, f.Kinds, false}, {kindExpr, f.NotKinds, true},
+	} {
+		if len(c.vals) > 0 {
+			clause, a := inList(c.col, c.vals, c.not)
+			add(clause, a...)
+		}
+	}
+	window := func(w [2]time.Time, not bool) {
+		var parts []string
+		var a []any
+		if !w[0].IsZero() {
+			parts, a = append(parts, "created_at >= ?"), append(a, ms(w[0]))
+		}
+		if !w[1].IsZero() {
+			parts, a = append(parts, "created_at < ?"), append(a, ms(w[1]))
+		}
+		if len(parts) == 0 {
+			return
+		}
+		clause := "(" + strings.Join(parts, " AND ") + ")"
+		if not {
+			clause = "NOT " + clause
+		}
+		add(clause, a...)
+	}
+	for _, w := range f.AddedIn {
+		window(w, false)
+	}
+	for _, w := range f.AddedNot {
+		window(w, true)
+	}
+	span := func(r [2]int64, not bool) {
+		clause, a := "(size >= ?", []any{r[0]}
+		if r[1] >= 0 {
+			clause, a = clause+" AND size <= ?", append(a, r[1])
+		}
+		clause += ")"
+		if not {
+			clause = "NOT " + clause
+		}
+		add(clause, a...)
+	}
+	for _, r := range f.SizeIn {
+		span(r, false)
+	}
+	for _, r := range f.SizeNot {
+		span(r, true)
+	}
+	const textCols = `(title LIKE ? ESCAPE '\' OR page_url LIKE ? ESCAPE '\' OR dest_path LIKE ? ESCAPE '\')`
+	text := func(term string, not bool) {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			return
+		}
+		like := "%" + escapeLike(term) + "%"
+		clause := textCols
+		if not {
+			clause = "NOT " + textCols
+		}
+		add(clause, like, like, like)
+	}
+	text(f.Query, false)
+	for _, t := range f.Terms {
+		text(t, false)
+	}
+	for _, t := range f.NotTerms {
+		text(t, true)
 	}
 	if !f.ShowHidden {
 		where = append(where, "hidden = 0")
@@ -249,7 +394,7 @@ func (s *Store) ListJobs(ctx context.Context, f Filter) ([]core.Job, int, error)
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	rows, err := s.r.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs`+clause+` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+	rows, err := s.r.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs`+clause+orderBy(f.Sort, f.Desc)+` LIMIT ? OFFSET ?`,
 		append(args, limit, max(f.Offset, 0))...)
 	if err != nil {
 		return nil, 0, err
