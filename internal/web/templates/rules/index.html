@@ -1,21 +1,42 @@
 {{/*
-The rules editor: a CodeArea on Rules.Text/Save and a live test panel. The
-form's input events (editor and test fields alike) post it to /rules/preview
-with htmx; "rules.preview" is the answer.
+The rules editor: a CodeArea on Rules.Text/Save, a live test panel, and the
+guidance a first-time reader needs (how matching works, example rules to
+insert, a reference of keys, variables and functions). The form's input
+events (editor and test fields alike) post it to /rules/preview with htmx;
+"rules.preview" is the answer.
+
+The reference lists come from the router (rules_help.go, kept in step by its
+tests). The pool key is documented in "rules.ref.pool" below.
 */}}
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-rules>
-  {{template "page.head" (dict "title" "Rules" "desc" "Rules decide where each finished download is filed. The first rule that matches wins.")}}
+  {{template "page.head" (dict "title" "Rules" "desc" "Rules decide where each finished download is filed.")}}
   {{with $d.Error}}{{template "pb.notice" (dict "status" "down" "title" "The rules were not saved" "body" .)}}{{end}}
+
+  <section class="pb-dash__panel app-panel" aria-labelledby="how-title">
+    <div class="pb-dash__head"><h3 id="how-title">How a rule is chosen</h3></div>
+    <ol class="app-steps">
+      <li>Rules are tried <b>from the top</b>. The <b>first</b> rule whose <span class="pb-code-inline">match</span> holds wins; the rest are not looked at.</li>
+      <li>A <span class="pb-code-inline">match</span> can test the <span class="pb-code-inline">host</span>, <span class="pb-code-inline">path</span>, <span class="pb-code-inline">url</span> and <span class="pb-code-inline">title</span> of the page. Every key you write must hold. Named groups in a pattern, <span class="pb-code-inline">(?P&lt;slug&gt;…)</span>, become variables for <span class="pb-code-inline">dest</span>.</li>
+      <li>The <b>last</b> rule has no <span class="pb-code-inline">match</span>: it is the <b>default</b> and takes whatever nothing above it matched.</li>
+      <li><span class="pb-code-inline">dest</span> is a template for the file's path under the library. The extension is added for you.</li>
+    </ol>
+    <div class="app-actions" role="group" aria-label="Insert an example rule">
+      <span class="app-sub">Insert an example before the default rule:</span>
+      {{range $d.Snippets}}<button type="button" class="pb-btn pb-btn--sm" data-rules-snippet="{{.ID}}" data-yaml="{{.YAML}}" data-sample-url="{{.SampleURL}}" data-sample-title="{{.SampleTitle}}" title="{{.Summary}}">{{template "pb.icon" "plus"}}{{.Title}}</button>{{end}}
+    </div>
+  </section>
+
   <form method="post" action="/rules" id="rules-form" class="pb-layout app-rules"
     hx-post="/rules/preview" hx-trigger="load, input changed delay:400ms" hx-target="#rules-preview" hx-swap="innerHTML" hx-sync="this:replace">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <div class="app-stack">
-      <div class="pb-code app-code">
+      <div class="pb-code app-code" data-rules-code{{if $d.ErrLine}} data-err-line="{{$d.ErrLine}}"{{end}}>
         <div class="pb-code__bar"><span>rules.yaml</span><span class="pb-code__lang">yaml</span>
+          <label class="pb-choice app-wrap-toggle"><span>Wrap lines</span><input type="checkbox" role="switch" class="pb-switch" data-rules-wrap></label>
           <button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" data-copy-target="#rules-text">{{template "pb.icon" "copy"}}Copy</button></div>
         <div class="pb-code__body"><pre class="pb-code__gutter"></pre>
-          <div class="pb-code__edit"><pre class="pb-code__hl" aria-hidden="true"></pre><textarea class="pb-code__input" id="rules-text" name="text" rows="22" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Rules, YAML">{{$d.Text}}</textarea></div></div>
+          <div class="pb-code__edit app-code-edit"><pre class="pb-code__hl app-code-hl" aria-hidden="true"></pre><textarea class="pb-code__input app-code-hl" id="rules-text" name="text" rows="22" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Rules, YAML">{{$d.Text}}</textarea></div></div>
       </div>
       <div class="app-actions">
         <button type="submit" class="pb-btn pb-btn--primary">{{template "pb.icon" "download"}}Save rules</button>
@@ -24,7 +45,7 @@ with htmx; "rules.preview" is the answer.
     </div>
     <aside class="pb-layout__aside app-stack">
       <section class="pb-dash__panel app-panel" aria-labelledby="test-title">
-        <div class="pb-dash__head"><h3 id="test-title">Test</h3></div>
+        <div class="pb-dash__head"><h3 id="test-title">Test a page</h3></div>
         <div class="app-stack">
           {{template "pb.field" (dict "label" "page url" "name" "url" "type" "url" "value" $d.SampleURL "private" true "id" "t-url")}}
           {{template "pb.field" (dict "label" "title" "name" "title" "value" $d.SampleTitle "id" "t-title")}}
@@ -40,18 +61,72 @@ with htmx; "rules.preview" is the answer.
       </section>
     </aside>
   </form>
+
+  <details class="pb-details app-ref">
+    <summary>Reference: match keys, variables and functions</summary>
+    <div class="pb-details__body app-stack">
+      {{template "rules.ref.table" (dict "title" "Match keys (inside match)" "rows" $d.MatchKeys "usage" true)}}
+      {{template "rules.ref.table" (dict "title" "Rule keys" "rows" $d.RuleKeys "usage" true "after" "pool")}}
+      {{template "rules.ref.table" (dict "title" "File keys" "rows" $d.FileKeys "usage" true)}}
+      {{template "rules.ref.table" (dict "title" "Variables in dest" "rows" $d.Vars)}}
+      {{template "rules.ref.table" (dict "title" "Functions in dest (values pipe in last)" "rows" $d.Funcs "usage" true)}}
+      <p class="app-sub">Whatever a template produces is split on “/” and each piece is cleaned: control characters and <span class="pb-mono">&lt;&gt;:"|?*\</span> are dropped, dots and spaces trimmed from the ends, device names such as CON prefixed. A “..” refuses the job.</p>
+    </div>
+  </details>
 </section>
 {{end}}
 
+{{/*
+One reference table. Keys: title, rows (RuleRef), usage (show the Usage
+column), after (a slot to render below the rows: "pool").
+*/}}
+{{define "rules.ref.table"}}<div class="app-stack">
+  <h3 class="app-ref__title">{{.title}}</h3>
+  <div class="pb-tablescroll"><table class="pb-table">
+    <thead><tr><th>{{if .usage}}Write{{else}}Name{{end}}</th><th>What it does</th></tr></thead>
+    <tbody>{{range .rows}}<tr><td class="app-nowrap"><span class="pb-mono">{{if $.usage}}{{.Usage}}{{else}}{{.Name}}{{end}}</span></td><td>{{.Summary}}{{with .Example}} <span class="pb-mono app-sub">{{.}}</span>{{end}}</td></tr>{{end}}
+    {{if eq (print .after) "pool"}}{{template "rules.ref.pool"}}{{end}}</tbody>
+  </table></div>
+</div>{{end}}
+
+{{/*
+POOL KEY: the proxy pool work documents `pool: off | single | spread` here, as
+one more table row for the "Rule keys" table:
+  <tr><td class="app-nowrap"><span class="pb-mono">pool: spread</span></td><td>…</td></tr>
+Until then this renders nothing.
+*/}}
+{{define "rules.ref.pool"}}{{end}}
+
 {{define "rules.preview"}}{{$p := .Preview}}
 {{if .Empty}}{{template "pb.notice" (dict "status" "warn" "title" "The editor is empty" "body" "With no rules nothing matches. Save only if that is what you want.")}}
-{{else if $p.Error}}{{template "pb.notice" (dict "status" "down" "title" "Cannot test" "body" $p.Error)}}
+{{else if $p.Error}}{{$title := "Cannot test"}}{{if .ErrLine}}{{$title = print "Cannot test: line " .ErrLine}}{{end}}<div data-rules-error{{if .ErrLine}} data-line="{{.ErrLine}}"{{end}}>
+  {{template "pb.notice" (dict "status" "down" "title" $title "body" $p.Error)}}
+  {{if .ErrLine}}<p><button type="button" class="pb-btn pb-btn--sm" data-goto-line="{{.ErrLine}}">{{template "pb.icon" "arrow-up"}}Go to line {{.ErrLine}}</button></p>{{end}}
+</div>
+{{if .Winner}}{{template "rules.why" .}}{{end}}
 {{else}}
+<div data-rules-ok>
+<p>{{if .Default}}{{template "pb.badge" (dict "status" "warn" "text" "default rule")}} <span class="app-sub">No rule's match held, so the default took it.</span>{{else if .Winner}}{{template "pb.badge" (dict "status" "ok" "text" (print "rule " .Winner.Index " matched"))}}{{else if $p.Rule}}{{template "pb.badge" (dict "status" "ok" "text" "matched")}}{{else}}{{template "pb.badge" (dict "status" "warn" "text" "no rule matched")}}{{end}}</p>
 <dl class="pb-dl pb-dl--stack">
-  <div><dt>matched rule</dt><dd class="pb-mono">{{if $p.Rule}}{{$p.Rule}}{{else}}no rule matched{{end}}</dd></div>
-  <div><dt>file path</dt><dd class="pb-mono app-url">{{or $p.Path "—"}}</dd></div>
+  <div><dt>rule</dt><dd class="pb-mono">{{if $p.Rule}}{{$p.Rule}}{{else}}—{{end}}</dd></div>
+  <div><dt>filed as</dt><dd class="pb-mono app-url">{{or $p.Path "—"}}</dd></div>
   {{with $p.Proxy}}<div><dt>proxy</dt><dd class="pb-mono">{{.}}</dd></div>{{end}}
   {{if .Keys}}<div><dt>captures</dt><dd><ul class="app-caps">{{range .Keys}}<li class="pb-mono"><b>{{.K}}</b> = {{.V}}</li>{{end}}</ul></dd></div>{{end}}
 </dl>
+<p class="app-sub">The path is under the library root, and tested as if the extension were “{{or (index $p.Vars "ext") "mp4"}}”.</p>
+{{template "rules.why" .}}
+</div>
 {{end}}
 {{end}}
+
+{{/* rules.why: the walk, rule by rule, up to the one that took the page. */}}
+{{define "rules.why"}}{{with .Winner}}<div class="app-why-list">
+  <h4 class="app-ref__title">Why</h4>
+  <ol class="app-trace">
+    {{range $.Steps}}<li class="app-trace__skip">{{template "pb.status" (dict "status" "unknown" "text" (print "#" .Index " " .Name " skipped"))}}{{with .Why}}<span class="app-sub">{{.Key}} <span class="pb-mono">{{.Pattern}}</span> does not match <span class="pb-mono">{{or .Subject "(empty)"}}</span></span>{{end}}</li>{{end}}
+    <li class="app-trace__hit">{{template "pb.status" (dict "status" "ok" "text" (print "#" .Index " " .Name " matched"))}}
+      {{if .Default}}<span class="app-sub">It has no match, so it takes any page that reached it.</span>
+      {{else}}<ul class="app-caps">{{range .Conds}}<li><span class="app-sub">{{.Key}} <span class="pb-mono">{{.Pattern}}</span> matches <span class="pb-mono">{{or .Subject "(empty)"}}</span>{{if .Caps}}, capturing {{range $i, $c := .Caps}}{{if $i}}, {{end}}<span class="pb-mono">{{$c.K}} = {{$c.V}}</span>{{end}}{{end}}</span></li>{{end}}</ul>{{end}}
+    </li>
+  </ol>
+</div>{{end}}{{end}}

@@ -435,7 +435,7 @@ func TestRulesPage(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	_, body := e.get("/rules", nil)
-	mustContain(t, "rules", body, `class="pb-code__input"`, "example-clips", `hx-post="/rules/preview"`, `hx-trigger="load, input changed delay:400ms"`, `name="url"`, `name="ext"`, `name="height"`, `/js/rules.js?v=`)
+	mustContain(t, "rules", body, `pb-code__input`, `data-rules-wrap`, `data-rules-snippet="title"`, "How a rule is chosen", "example-clips", `hx-post="/rules/preview"`, `hx-trigger="load, input changed delay:400ms"`, `name="url"`, `name="ext"`, `name="height"`, `/js/rules.js?v=`)
 
 	// Saving: invalid text keeps what was typed and says why; nothing is written.
 	bad := "rules:\n\t- name: x\n"

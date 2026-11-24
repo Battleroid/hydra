@@ -15,7 +15,10 @@ import (
 type rulesData struct {
 	Text                                            string
 	Error                                           string // from a failed save
+	ErrLine                                         int    // the line Error points at, if it names one
 	SampleURL, SampleTitle, SampleExt, SampleHeight string
+	MatchKeys, RuleKeys, FileKeys, Vars, Funcs      []RuleRef
+	Snippets                                        []RuleSnippet
 }
 
 func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +34,8 @@ func (s *Server) renderRules(w http.ResponseWriter, r *http.Request, status int,
 	if d.SampleURL == "" {
 		d.SampleURL, d.SampleTitle, d.SampleExt, d.SampleHeight = "https://example.com/watch/42", "Sample clip", "mp4", "720"
 	}
+	d.ErrLine = errorLine(d.Error)
+	d.MatchKeys, d.RuleKeys, d.FileKeys, d.Vars, d.Funcs, d.Snippets = RuleMatchKeys(), RuleKeys(), RuleFileKeys(), RuleVars(), RuleFuncs(), RuleSnippets()
 	s.rd.Page(w, r, status, "rules/index", Page{Title: "Rules", Scripts: []string{"js/rules.js"}, Data: d})
 }
 
@@ -59,8 +64,11 @@ func (s *Server) rulesSave(w http.ResponseWriter, r *http.Request) {
 type previewData struct {
 	Empty   bool
 	Preview RulePreview
-	Names   []string
 	Keys    []kv
+	ErrLine int        // the line a rule-file error points at, 0 if none
+	Steps   []ruleStep // the rules as the walk met them, up to the one that matched
+	Winner  *ruleStep  // the step that matched, nil when there is none to explain
+	Default bool       // the default rule took it: nothing else matched
 }
 
 type kv struct{ K, V string }
@@ -97,6 +105,7 @@ func (s *Server) rulesPreview(w http.ResponseWriter, r *http.Request) {
 		for _, k := range sortedKeys(d.Preview.Captures) {
 			d.Keys = append(d.Keys, kv{k, d.Preview.Captures[k]})
 		}
+		d.explain(text, page, strings.TrimSpace(r.PostFormValue("title")))
 	}
 	s.rd.Fragment(w, r, http.StatusOK, "rules/index", "rules.preview", Page{Data: d})
 }
@@ -182,4 +191,21 @@ func (s *Server) tokenRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.flashTo(w, r, "/settings", "ok", "Token revoked", "Anything using it can no longer connect.")
+}
+
+// explain adds the walk through the rules to a preview, and the line an
+// error points at. The walk is dropped unless it ends on the rule the router
+// chose, so it cannot disagree with the result.
+func (d *previewData) explain(text, page, title string) {
+	d.ErrLine = errorLine(d.Preview.Error)
+	if d.Preview.Rule == "" {
+		return
+	}
+	steps := explainRules(text, page, title)
+	if len(steps) == 0 || !steps[len(steps)-1].Hit || steps[len(steps)-1].Name != d.Preview.Rule {
+		return
+	}
+	d.Steps = steps[:len(steps)-1]
+	d.Winner = &steps[len(steps)-1]
+	d.Default = d.Winner.Default
 }

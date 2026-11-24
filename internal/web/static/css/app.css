@@ -130,3 +130,18 @@ kit's own motion already honours it.
 }
 .app-lib__inner[data-preview="off"] { grid-template-columns: minmax(0, 1fr); }
 .app-lib__inner[data-preview="off"] > :not(.app-lib__files) { display: none; }
+
+/* ---- rules: guidance, the editor's wrap switch, line numbers and error line ---- */
+.app-ref { min-width: 0; }
+.app-ref__title { margin: 0; font-size: 1rem; }
+.app-wrap-toggle { margin-left: auto; margin-right: var(--space-2); gap: var(--space-2); font-size: .75rem; }
+.app-code-edit { isolation: isolate; }
+.app-code--wrap .app-code-hl { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.app-ln { display: block; }
+.app-ln--err { color: var(--down); font-weight: 700; }
+.app-errline { position: absolute; left: 0; right: 0; z-index: -1; pointer-events: none; background: var(--down-tint); border-left: var(--stroke-2) solid var(--down); }
+.app-measure { position: absolute; left: 0; right: 0; top: 0; height: auto; visibility: hidden; pointer-events: none; overflow: hidden; }
+.app-measure > div { min-height: 0; }
+.app-why-list { display: grid; gap: var(--space-2); }
+.app-trace { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+.app-trace > li { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
