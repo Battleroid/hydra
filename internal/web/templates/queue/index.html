@@ -75,7 +75,7 @@ with it); "queue.stats" is the tiles and the storage bar.
 {{define "queue.stats"}}<div class="app-stats" id="queue-stats">
   <div class="pb-tiles app-tiles">
     <div class="pb-tile app-tile"><span class="pb-tile__label">queued</span><span class="pb-tile__value" data-stat="queued">{{.Stats.Queued}}</span></div>
-    <div class="pb-tile pb-tile--accent app-tile"><span class="pb-tile__label">active</span><span class="pb-tile__value" data-stat="active">{{.Stats.Active}}</span><span class="pb-tile__delta">{{rate .Stats.SpeedBps}}</span></div>
+    <div class="pb-tile pb-tile--accent app-tile"><span class="pb-tile__label">active</span><span class="pb-tile__value" data-stat="active">{{.Stats.Active}}</span><span class="pb-tile__delta">{{rate .Stats.SpeedBps}}{{if .Stats.Slots}} · <span data-stat="slots" title="{{.Stats.PerHost}} per site">{{.Stats.Running}} of {{.Stats.Slots}} slots</span>{{end}}</span></div>
     <div class="pb-tile app-tile"><span class="pb-tile__label">done</span><span class="pb-tile__value" data-stat="done">{{.Stats.Done}}</span><span class="pb-tile__delta">{{bytes .Stats.BytesToday}} today</span></div>
     <div class="pb-tile app-tile{{if .Stats.Failed}} pb-tile--red{{end}}"><span class="pb-tile__label">failed</span><span class="pb-tile__value" data-stat="failed">{{.Stats.Failed}}</span></div>
   </div>

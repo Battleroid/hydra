@@ -129,6 +129,7 @@ type settingsData struct {
 	NewName       string
 	Error         string
 	Open          bool
+	Runtime       runtimeData
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +144,9 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status i
 	}
 	d.Tokens = toks
 	d.Info = s.d.System.Info(r.Context())
+	if d.Runtime.Sections == nil {
+		d.Runtime = s.runtimeSettings(r, nil, nil, r.URL.Query().Get("saved"))
+	}
 	d.Open = s.auth.open
 	d.UserscriptURL = s.userscriptURL(r)
 	s.rd.Page(w, r, status, "settings/index", Page{Title: "Settings", Data: d})

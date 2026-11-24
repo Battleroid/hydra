@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ type poolHarness struct {
 	dlMode   []string
 }
 
-func (p *poolHarness) opener(_ context.Context, _, _, mode string, _ func(string, string)) (PoolSession, error) {
+func (p *poolHarness) opener(_ context.Context, _, _, mode, _ string, _ func(string, string)) (PoolSession, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := &fakeSession{mode: mode}
@@ -193,9 +194,114 @@ func TestSessionReleasedOnCancelAndRefusedWithoutPool(t *testing.T) {
 	h2 := newHarness(t, poolRoute(PoolSingle)) // no Options.Pool
 	_ = h2.m.Start(ctx)
 	j2, _ := h2.m.Submit(ctx, core.Request{PageURL: "https://site.test/v/2"})
-	failed := waitStatus(t, h2.m, j2.ID, core.StatusFailed)
-	if !strings.Contains(failed.Error, "proxy pool") || !strings.Contains(failed.Error, "has none") {
-		t.Fatalf("no-pool job: %+v", failed)
+	waitStatus(t, h2.m, j2.ID, core.StatusDone)
+	if logs := jobLogs(t, h2.m, j2.ID); !strings.Contains(logs, "runs without one (HYDRA_POOL=off)") || !strings.Contains(logs, "going direct") {
+		t.Fatalf("no-pool job logs:\n%s", logs)
+	}
+}
+
+func jobLogs(t *testing.T, m *Manager, id string) string {
+	t.Helper()
+	ls, err := m.Logs(context.Background(), id, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, l := range ls {
+		b.WriteString(l.Level + " " + l.Msg + "\n")
+	}
+	return b.String()
+}
+
+func TestPoolSwitchedOffGoesDirect(t *testing.T) {
+	var mu sync.Mutex
+	var opened, modes []string
+	h := newHarness(t, func(o *Options) {
+		poolRoute(PoolSpread)(o)
+		o.Pool = func(_ context.Context, _, _, mode, _ string, _ func(string, string)) (PoolSession, error) {
+			mu.Lock()
+			opened = append(opened, mode)
+			mu.Unlock()
+			return nil, fmt.Errorf("%w: switched off in settings", ErrPoolOff)
+		}
+	})
+	h.setDL(func(_ string, in DownloadInput, _ Sink) Download {
+		mu.Lock()
+		modes = append(modes, in.PoolMode)
+		mu.Unlock()
+		return &fakeDL{run: func(context.Context) (DownloadResult, error) {
+			return DownloadResult{RelPath: in.RelPath, Size: 1}, nil
+		}}
+	})
+	ctx := context.Background()
+	_ = h.m.Start(ctx)
+	j, _ := h.m.Submit(ctx, core.Request{PageURL: "https://site.test/v/1"})
+	waitStatus(t, h.m, j.ID, core.StatusDone)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(opened) != 1 || len(modes) != 1 || modes[0] != "" {
+		t.Fatalf("opened %v, download modes %v", opened, modes)
+	}
+	if logs := jobLogs(t, h.m, j.ID); strings.Count(logs, "switched off in settings") != 1 {
+		t.Fatalf("logs:\n%s", logs)
+	}
+}
+
+var errProxyDied = errors.New("proxyconnect tcp: connection refused")
+
+// Single mode, fallback: the leased proxy dies mid-download; the attempt
+// resolves again without it and finishes over a direct session.
+func TestSingleProxyFailureFallsBackDirect(t *testing.T) {
+	for _, direct := range []string{DirectFallback, DirectNever} {
+		t.Run(direct, func(t *testing.T) {
+			ph := &poolHarness{}
+			h := newHarness(t, func(o *Options) {
+				o.Router = func(u *url.URL, _ string, _ map[string]string) (*Route, error) {
+					return &Route{Rule: "bound", Pool: PoolSingle, Direct: direct, Render: func(extra map[string]string) (string, error) {
+						return u.Hostname() + "/" + extra["job"] + "." + extra["ext"], nil
+					}}, nil
+				}
+				o.Pool = ph.opener
+				o.MaxAttempts = 1
+				o.IsProxyFailure = func(err error) bool { return errors.Is(err, errProxyDied) }
+				o.Resolve = func(_ context.Context, _ core.Request, proxy string, _ core.Quality, _ func(string, string)) (*core.Resolved, error) {
+					ph.mu.Lock()
+					ph.resolved = append(ph.resolved, proxy)
+					ph.mu.Unlock()
+					return &core.Resolved{Kind: core.KindDirect, URL: "https://cdn.test/x.mp4", Ext: "mp4", Resolver: "fake"}, nil
+				}
+			})
+			h.setDL(func(_ string, in DownloadInput, _ Sink) Download {
+				ph.mu.Lock()
+				ph.dlMode = append(ph.dlMode, in.PoolMode)
+				ph.mu.Unlock()
+				return &fakeDL{run: func(context.Context) (DownloadResult, error) {
+					if in.PoolMode == PoolSingle {
+						return DownloadResult{}, errProxyDied
+					}
+					return DownloadResult{RelPath: in.RelPath, Size: 1}, nil
+				}}
+			})
+			ctx := context.Background()
+			_ = h.m.Start(ctx)
+			j, _ := h.m.Submit(ctx, core.Request{PageURL: "https://site.test/v/1"})
+			if direct == DirectNever {
+				waitStatus(t, h.m, j.ID, core.StatusFailed)
+				return
+			}
+			waitStatus(t, h.m, j.ID, core.StatusDone)
+			ph.mu.Lock()
+			defer ph.mu.Unlock()
+			if strings.Join(ph.dlMode, ",") != "single,direct" || len(ph.resolved) != 2 || ph.resolved[1] != "" || ph.resolved[0] == "" {
+				t.Fatalf("modes %v resolves %v", ph.dlMode, ph.resolved)
+			}
+			if len(ph.sessions) != 2 || ph.sessions[0].closed != 1 || ph.sessions[1].mode != PoolDirect {
+				t.Fatalf("sessions %+v", ph.sessions)
+			}
+			if logs := jobLogs(t, h.m, j.ID); !strings.Contains(logs, "resolving the page again directly") || strings.Contains(logs, "s3cret") {
+				t.Fatalf("logs:\n%s", logs)
+			}
+		})
 	}
 }
 

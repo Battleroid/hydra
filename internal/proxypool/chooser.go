@@ -26,6 +26,10 @@ const (
 //   - While it holds fewer proxies than it wants (a short lease, or after a
 //     retirement) it tops up from the pool; with none left it waits up to
 //     the pool's LeaseWait for one before Pick fails.
+//   - With Mix, the job's own route is one more slot (media.DirectCarrier)
+//     with the same per-proxy limit. It is never retired and its tries feed
+//     no proxy score; like any slot it takes the next piece as soon as it is
+//     free, so a fast direct link carries more of the file.
 type Chooser struct {
 	p        *Pool
 	key      string
@@ -44,7 +48,7 @@ type Chooser struct {
 }
 
 type slot struct {
-	l        *Lease
+	l        *Lease // nil: the direct slot
 	inflight int
 	picks    int // tries handed out, to rotate between equally idle proxies
 	streak   int
@@ -60,7 +64,11 @@ type ChooserOptions struct {
 	// one proxy's address).
 	Want    int
 	NoTopUp bool
-	Logf    func(level, msg string)
+	// Mix adds the job's own route as one more slot (direct mix).
+	Mix bool
+	// PerProxy is the pieces in flight per slot; 0 takes the pool's.
+	PerProxy int
+	Logf     func(level, msg string)
 }
 
 // NewChooser builds a chooser over leases (best first, as Lease returns
@@ -74,12 +82,36 @@ func (p *Pool) NewChooser(leases []*Lease, key string, o ChooserOptions) *Choose
 	if o.NoTopUp {
 		want = 0
 	}
-	c := &Chooser{p: p, key: key, perProxy: p.o.PerProxy, width: max(len(leases), 1) * p.o.PerProxy,
+	p.mu.Lock()
+	perProxy := p.live.PerProxy
+	p.mu.Unlock()
+	if o.PerProxy > 0 {
+		perProxy = o.PerProxy
+	}
+	c := &Chooser{p: p, key: key, perProxy: perProxy, width: max(len(leases), 1) * perProxy,
 		want: want, logf: o.Logf, changed: make(chan struct{}), last: map[int]*slot{}}
 	for _, l := range leases {
 		c.slots = append(c.slots, &slot{l: l})
 	}
+	if o.Mix {
+		c.slots = append(c.slots, &slot{})
+		c.width = (len(leases) + 1) * perProxy
+	}
 	return c
+}
+
+func (s *slot) direct() bool { return s.l == nil }
+
+// DirectShare is how many tries the direct slot carried (Mix), for logs.
+func (c *Chooser) DirectShare() (tries int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.slots {
+		if s.direct() {
+			return s.picks
+		}
+	}
+	return 0
 }
 
 // Width is how many pieces may be in flight: leases × per-proxy limit.
@@ -91,7 +123,7 @@ func (c *Chooser) Addrs() []string {
 	defer c.mu.Unlock()
 	var out []string
 	for _, s := range c.slots {
-		if !s.retired {
+		if !s.retired && !s.direct() {
 			out = append(out, s.l.Addr())
 		}
 	}
@@ -112,7 +144,7 @@ func (c *Chooser) Pick(ctx context.Context, piece, attempt int) (string, func(ok
 			return "", nil, errors.New(closedChoose)
 		}
 		live := c.liveLocked()
-		if len(live) < c.want {
+		if c.proxiesLocked() < c.want {
 			c.topUpLocked()
 			live = c.liveLocked()
 		}
@@ -144,6 +176,9 @@ func (c *Chooser) Pick(ctx context.Context, piece, attempt int) (string, func(ok
 			c.last[piece] = best
 			report := c.reporter(best, time.Now())
 			c.mu.Unlock()
+			if best.direct() {
+				return "", report, nil // media.DirectCarrier
+			}
 			return best.l.URL(), report, nil
 		}
 		ch := c.changed
@@ -155,6 +190,17 @@ func (c *Chooser) Pick(ctx context.Context, piece, attempt int) (string, func(ok
 		case <-time.After(topUpEvery): // a top-up may now be possible
 		}
 	}
+}
+
+// proxiesLocked counts the live proxy slots (not the direct one).
+func (c *Chooser) proxiesLocked() int {
+	n := 0
+	for _, s := range c.slots {
+		if !s.retired && !s.direct() {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *Chooser) liveLocked() []*slot {
@@ -177,10 +223,12 @@ func (c *Chooser) topUpLocked() {
 	c.lastTop = now
 	exclude := map[string]bool{}
 	for _, s := range c.slots {
-		exclude[s.l.px.id] = true
+		if !s.direct() {
+			exclude[s.l.px.id] = true
+		}
 	}
 	c.p.mu.Lock()
-	got := c.p.pickLocked(c.want-len(c.liveLocked()), c.key, exclude)
+	got := c.p.pickLocked(c.want-c.proxiesLocked(), c.key, exclude)
 	c.p.mu.Unlock()
 	for _, l := range got {
 		c.slots = append(c.slots, &slot{l: l})
@@ -191,6 +239,16 @@ func (c *Chooser) topUpLocked() {
 // reporter returns the once-only report func for one try.
 func (c *Chooser) reporter(s *slot, start time.Time) func(bool, int64, int) {
 	var once sync.Once
+	if s.direct() { // no proxy to score
+		return func(bool, int64, int) {
+			once.Do(func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				s.inflight--
+				c.signal()
+			})
+		}
+	}
 	return func(ok bool, bytes int64, status int) {
 		once.Do(func() {
 			s.l.Report(ok, bytes, time.Since(start), status)
@@ -217,7 +275,7 @@ func (c *Chooser) Penalize(proxyURL string, status int) {
 	c.mu.Lock()
 	var s *slot
 	for _, x := range c.slots {
-		if x.l.URL() == proxyURL {
+		if !x.direct() && x.l.URL() == proxyURL {
 			s = x
 		}
 	}
@@ -260,7 +318,7 @@ func (c *Chooser) strikeLocked(s *slot) {
 }
 
 func (c *Chooser) releaseRetiredLocked(s *slot) {
-	if s.retired && s.inflight == 0 && !s.released {
+	if s.retired && s.inflight == 0 && !s.released && !s.direct() {
 		s.released = true
 		s.l.Release()
 	}
@@ -272,7 +330,7 @@ func (c *Chooser) Close() {
 	defer c.mu.Unlock()
 	c.closed = true
 	for _, s := range c.slots {
-		if !s.released {
+		if !s.released && !s.direct() {
 			s.released = true
 			s.l.Release()
 		}

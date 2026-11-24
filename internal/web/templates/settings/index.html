@@ -1,14 +1,23 @@
-{{/* Settings: API tokens, the userscript and system info, in the kit SettingsPage layout. */}}
+{{/* Settings: the runtime settings (downloads, proxy pool), API tokens, the userscript and system info, in the kit
+     SettingsPage layout. Each runtime section is one form[data-section] that saves on its own; a saved value applies at
+     once. */}}
 {{define "content"}}{{$d := .Data}}
 <section class="app-page">
   {{template "page.head" (dict "title" "Settings")}}
   <div class="pb-settings">
     <ul class="pb-settings__nav" data-section-nav>
+      {{if $d.Runtime.Enabled}}<li><a href="#downloads">Downloads</a></li>
+      <li><a href="#pool">Proxy pool</a></li>{{end}}
       <li><a href="#tokens">API tokens</a></li>
       <li><a href="#userscript">Userscript</a></li>
       <li><a href="#system">System</a></li>
     </ul>
     <div class="pb-settings__main app-settings-main">
+      {{if $d.Runtime.Enabled}}{{range $d.Runtime.Sections}}{{template "settings.section" (dict "s" . "csrf" $.CSRF)}}{{end}}
+      {{if not $d.Runtime.PoolGate}}<section id="pool">
+        <h2>Proxy pool</h2>
+        {{template "pb.notice" (dict "title" "The proxy pool is disabled by HYDRA_POOL=off" "body" "This container started without a proxy pool: rules that ask for one go direct, and there is nothing to switch on here. Set HYDRA_POOL=on (the default) and restart the container to use it.")}}
+      </section>{{end}}{{end}}
       <section id="tokens">
         <h2>API tokens</h2>
         <p>Clients such as the userscript send a token as <span class="pb-code-inline">Authorization: Bearer</span>. A token is shown once, when you create it.</p>
@@ -68,3 +77,32 @@
   </div>
 </section>
 {{end}}
+
+{{/* One runtime section: a form[data-section] with a row per setting. Call with dict "s" settingSection "csrf" token. */}}
+{{define "settings.section"}}{{$s := .s}}<section id="{{$s.ID}}">
+  <h2>{{$s.Title}}</h2>
+  <p>{{$s.Intro}}</p>
+  <form class="pb-form" method="post" action="/settings/runtime" data-section>
+    <input type="hidden" name="_csrf" value="{{.csrf}}">
+    <input type="hidden" name="section" value="{{$s.ID}}">
+    <fieldset class="pb-fieldset"><legend>{{$s.Title}}</legend>
+      {{with $s.Error}}{{template "pb.notice" (dict "status" "down" "title" .)}}{{end}}
+      {{range $s.Fields}}{{template "settings.row" .}}{{end}}
+      <div class="pb-fieldset__foot">{{if $s.Saved}}{{template "pb.footstatus" (dict "saved" "Saved, applied")}}{{else if $s.Error}}<span class="pb-foot__status" data-state="error" aria-live="polite"><span class="pb-icon pb-icon--status-down" aria-hidden="true"></span><span data-foot-label>Not saved</span></span>{{else}}{{template "pb.footstatus" (dict)}}{{end}}<button type="reset" class="pb-btn pb-btn--ghost">Discard</button><button type="submit" class="pb-btn pb-btn--primary">Save</button></div>
+    </fieldset>
+  </form>
+</section>{{end}}
+
+{{/* One setting: label, help, where the value comes from (with a reset box when it was saved here), and its control. */}}
+{{define "settings.row"}}{{$id := print "set-" .Key}}<div class="pb-setting app-setting"{{if .Err}} data-invalid{{end}}>
+  <label class="pb-setting__label app-setting__label" for="{{$id}}">{{.Label}}</label>
+  <span class="pb-setting__desc app-setting__desc" id="{{$id}}-desc">{{.Help}}
+    <span class="app-setting__src"><span class="pb-badge" data-status="{{if eq .Source "saved"}}info{{else}}unknown{{end}}"><span class="pb-icon" aria-hidden="true"></span>{{.Source}}</span> <span class="pb-mono app-sub">{{.Note}}</span></span>
+    {{if eq .Source "saved"}}<label class="pb-choice app-setting__reset"><input type="checkbox" class="pb-check" name="reset" value="{{.Key}}"><span>Reset to {{if .EnvValue}}{{.EnvValue}} from {{.Env}}{{else}}the default, {{.Default}}{{end}}</span></label>{{end}}
+    {{with .Err}}<span class="pb-field__help app-setting__err"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{end}}
+  </span>
+  {{if eq .Kind "bool"}}<span class="app-setting__ctl"><input type="hidden" name="{{.Key}}" value="off"><input type="checkbox" role="switch" class="pb-switch" id="{{$id}}" name="{{.Key}}" value="on" aria-describedby="{{$id}}-desc"{{if .Checked}} checked{{end}}></span>
+  {{else if eq .Kind "enum"}}{{$v := .Input}}<span class="pb-select app-setting__ctl"><select id="{{$id}}" name="{{.Key}}" aria-describedby="{{$id}}-desc">{{range .Options}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
+  {{else if eq .Kind "int"}}<span class="pb-input app-setting__ctl app-setting__num">{{with .Unit}}<span class="pb-input__affix">{{.}}</span>{{end}}<input type="number" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" min="{{.Min}}" max="{{.Max}}" step="1" inputmode="numeric" required aria-describedby="{{$id}}-desc" data-step><button type="button" class="pb-input__btn" data-dec aria-label="Decrease {{.Label}}"><span class="pb-icon pb-icon--minus" aria-hidden="true"></span></button><button type="button" class="pb-input__btn" data-inc aria-label="Increase {{.Label}}"><span class="pb-icon pb-icon--plus" aria-hidden="true"></span></button></span>
+  {{else}}<span class="pb-input app-setting__ctl app-setting__num"><input type="text" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" placeholder="10m" required spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="{{$id}}-desc"></span>{{end}}
+</div>{{end}}

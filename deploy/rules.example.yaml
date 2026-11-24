@@ -74,6 +74,11 @@ rules:
     # Not together with proxy: above (that is a validation error). Left
     # commented out: with an empty pool every job of this rule would fail.
     # pool: spread
+    # Optional, with pool: may this server's own connection help? never
+    # (proxies only), fallback (what the proxies cannot carry goes direct) or
+    # mix (in spread, direct is one more carrier). Default: the Direct
+    # connection setting (HYDRA_POOL_DIRECT, fallback).
+    # direct: fallback
     # Optional: never pick a variant taller than this.
     quality: { maxHeight: 1080 }
     # Optional: don't re-download what you already have.

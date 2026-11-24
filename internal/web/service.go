@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
@@ -69,6 +70,9 @@ type Stats struct {
 	Queued, Active, Done, Failed int
 	BytesToday                   int64
 	SpeedBps                     float64 // sum over active jobs
+	// Running jobs hold a slot; Slots and PerHost are the live limits
+	// (0: not known).
+	Running, Slots, PerHost int
 }
 
 // RulePreview is the dry-run result for a URL against the rule set.
@@ -176,8 +180,11 @@ type Deps struct {
 	Library Library
 	Tokens  Tokens
 	System  System
-	// Proxies is optional (nil: no pool).
+	// Proxies is optional (nil: no pool, HYDRA_POOL=off: the Proxies page
+	// and the pool settings are hidden).
 	Proxies Proxies
+	// Settings is optional (nil: the settings page shows no runtime settings).
+	Settings Settings
 
 	// AdminPassword protects the UI. Empty disables the UI login (and the
 	// server refuses to start unless HYDRA_INSECURE_NO_AUTH=1).
@@ -217,3 +224,58 @@ type Proxies interface {
 	// core.ErrNotFound; one set in HYDRA_POOL_SOURCES is core.ErrInvalid.
 	RemoveSource(ctx context.Context, url string) error
 }
+
+// Settings are the runtime settings behind the settings page and
+// /api/v1/settings: limits and proxy-pool knobs that apply without a restart.
+type Settings interface {
+	// Fields lists every setting with its live value and where it comes from.
+	Fields(ctx context.Context) []SettingField
+	// Update saves values (text by key, e.g. "6", "on", "10m") and resets
+	// keys to their default or environment value, all or nothing. Rejected
+	// values come back as SettingErrors (which is core.ErrInvalid). The change
+	// is live when Update returns.
+	Update(ctx context.Context, values map[string]string, reset []string) error
+}
+
+// SettingField is one runtime setting.
+type SettingField struct {
+	Key      string          `json:"key"`
+	Group    string          `json:"group"` // downloads | pool
+	Label    string          `json:"label"`
+	Help     string          `json:"help"`
+	Kind     string          `json:"kind"` // int | bool | enum | duration
+	Value    string          `json:"value"`
+	Default  string          `json:"default"`
+	Env      string          `json:"env,omitempty"`      // the variable that sets its default
+	EnvValue string          `json:"envValue,omitempty"` // what the environment set
+	Source   string          `json:"source"`             // default | env | saved
+	Min      int64           `json:"min,omitempty"`
+	Max      int64           `json:"max,omitempty"`
+	Options  []SettingOption `json:"options,omitempty"`
+}
+
+// SettingOption is one choice of an enum setting.
+type SettingOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// SettingError is one rejected value.
+type SettingError struct {
+	Key string `json:"key"`
+	Msg string `json:"message"`
+}
+
+// SettingErrors are the rejected values of an update.
+type SettingErrors []SettingError
+
+func (e SettingErrors) Error() string {
+	parts := make([]string, len(e))
+	for i, f := range e {
+		parts[i] = f.Key + ": " + f.Msg
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Unwrap makes errors.Is(err, core.ErrInvalid) hold.
+func (e SettingErrors) Unwrap() error { return core.ErrInvalid }

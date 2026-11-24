@@ -65,6 +65,7 @@ func main() {
 	if !*quiet {
 		go fileFinished(ctx, jobs, lib, clip)
 		go simulate(ctx, jobs)
+		go animatePieces(ctx, jobs)
 	}
 	go func() {
 		<-ctx.Done()
@@ -101,6 +102,53 @@ func simulate(ctx context.Context, jobs *webtest.Jobs) {
 			if n%25 == 0 {
 				h, t := hosts[rng.IntN(len(hosts))], titles[rng.IntN(len(titles))]
 				_, _ = jobs.Submit(ctx, core.Request{PageURL: fmt.Sprintf("https://%s/watch/%d", h, 1000+rng.IntN(9000)), Title: t})
+			}
+		}
+	}
+}
+
+// animatePieces gives every running download a piece map that moves: a
+// spread file over five proxies and the direct connection, or HLS video
+// and audio with an ad break and segments resumed from disk.
+func animatePieces(ctx context.Context, jobs *webtest.Jobs) {
+	tick := time.NewTicker(400 * time.Millisecond)
+	defer tick.Stop()
+	sims := map[string]*webtest.PieceSim{}
+	n := uint64(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		active, _, _ := jobs.List(ctx, web.JobFilter{Status: []core.Status{core.StatusDownloading, core.StatusMuxing}, Limit: 50})
+		for _, j := range active {
+			if sims[j.ID] != nil {
+				continue
+			}
+			n++
+			var sim *webtest.PieceSim
+			if n%2 == 1 {
+				sim = webtest.NewPieceSim(n, 10, webtest.SimCarriers(5),
+					webtest.SimTrack{Name: "file", Unit: "bytes", Count: 960, Size: 4 << 20, Resumed: 40})
+			} else {
+				ads := []int{}
+				for i := 300; i < 330; i++ {
+					ads = append(ads, i)
+				}
+				sim = webtest.NewPieceSim(n, 8, webtest.SimCarriers(3),
+					webtest.SimTrack{Name: "video", Unit: "seconds", Count: 1400, Seconds: 4, Ads: ads},
+					webtest.SimTrack{Name: "audio", Unit: "seconds", Count: 1400, Seconds: 4, Ads: ads})
+			}
+			sims[j.ID] = sim
+			jobs.SetPieces(j.ID, sim)
+		}
+		for id, sim := range sims {
+			if sim.Done() {
+				continue // the map stays with the job; it just stops moving
+			}
+			if d := sim.Step(); d != nil {
+				jobs.Emit(core.Event{Type: "pieces", JobID: id, Pieces: d})
 			}
 		}
 	}

@@ -34,7 +34,10 @@ type Route struct {
 	Proxy string
 	// Pool is the proxy-pool mode with the global default applied:
 	// "" or PoolOff, PoolSingle, PoolSpread.
-	Pool      string
+	Pool string
+	// Direct is whether the pool job may use the job's own route (direct,
+	// or the rule's proxy): DirectNever (or ""), DirectFallback, DirectMix.
+	Direct    string
 	Overwrite string
 	Quality   *core.Quality
 	// Render produces the destination path relative to the library root,
@@ -66,12 +69,26 @@ type DownloadInput struct {
 	Pool      PoolSession // the attempt's pool session, nil when off
 }
 
-// Proxy pool modes (router.Pool*).
+// Proxy pool modes (router.Pool*). PoolDirect is the queue's own: a session
+// with no proxies whose pieces go over the job's own route, so a download
+// that falls back from the pool keeps the finished parts it recorded.
 const (
 	PoolOff    = "off"
 	PoolSingle = "single"
 	PoolSpread = "spread"
+	PoolDirect = "direct"
 )
+
+// Direct-connection modes (router.Direct*).
+const (
+	DirectNever    = "never"
+	DirectFallback = "fallback"
+	DirectMix      = "mix"
+)
+
+// ErrPoolOff is returned (wrapped, with the reason) by a PoolOpener whose
+// pool is switched off: the job goes direct, ignoring its pool: rule.
+var ErrPoolOff = errors.New("the proxy pool is off")
 
 // PoolSession is one attempt's hold on the proxy pool. The queue opens it
 // before resolving and closes it when the attempt ends, however it ends
@@ -87,8 +104,11 @@ type PoolSession interface {
 	Close(err error)
 }
 
-// PoolOpener opens a session for a job attempt in mode single or spread.
-type PoolOpener func(ctx context.Context, jobID, host, mode string, logf func(level, msg string)) (PoolSession, error)
+// PoolOpener opens a session for a job attempt in mode single, spread or
+// direct; direct is the route's direct-connection mode. An opener may answer
+// a pool mode with a direct session (fallback, nothing to lease), or with
+// ErrPoolOff.
+type PoolOpener func(ctx context.Context, jobID, host, mode, direct string, logf func(level, msg string)) (PoolSession, error)
 
 // DownloadResult is a finished download.
 type DownloadResult struct {
@@ -106,6 +126,16 @@ type Download interface {
 
 // Downloader starts downloads.
 type Downloader func(jobID string, in DownloadInput, sink Sink) Download
+
+// PieceMaps is a download's piece map (media.Job.Pieces): live while it
+// runs, final after.
+type PieceMaps interface {
+	Snapshot() *core.PieceMap
+	Piece(track, i int) (core.PieceInfo, bool)
+}
+
+// keptPieceMaps is how many finished jobs' piece maps stay in memory.
+const keptPieceMaps = 64
 
 /* ------------------------------------------------------------------ */
 /* manager                                                             */
@@ -132,6 +162,10 @@ type Options struct {
 	// IsIPBound reports a spread download refused because the media link is
 	// tied to the address that resolved it; the attempt falls back to single.
 	IsIPBound func(error) bool
+	// IsProxyFailure reports a single-mode failure that the pool proxy
+	// explains (it died, or nothing could replace it). With a direct mode
+	// other than never the attempt re-resolves direct and resumes.
+	IsProxyFailure func(error) bool
 
 	Concurrency int             // global workers, default 3
 	PerHost     int             // per page host, default 2
@@ -163,6 +197,11 @@ type Manager struct {
 	// ipBound remembers hosts whose links turned out IP-bound, so their
 	// next spread jobs start in single mode. Guarded by mu.
 	ipBound map[string]time.Time
+
+	// pieceMaps are the latest download's piece map per job (kept for the
+	// last keptPieceMaps jobs, in pieceOrder). Guarded by mu.
+	pieceMaps  map[string]PieceMaps
+	pieceOrder []string
 }
 
 // ipBoundMemory is how long a host stays marked IP-bound.
@@ -206,6 +245,9 @@ func New(o Options) *Manager {
 	if o.IsIPBound == nil {
 		o.IsIPBound = func(error) bool { return false }
 	}
+	if o.IsProxyFailure == nil {
+		o.IsProxyFailure = func(error) bool { return false }
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
@@ -218,6 +260,8 @@ func New(o Options) *Manager {
 		progress: map[string]core.Progress{},
 		bus:      newBroker(),
 		ipBound:  map[string]time.Time{},
+
+		pieceMaps: map[string]PieceMaps{},
 	}
 	m.logs = newLogWriter(o.Store, m.bus, o.Logf)
 	return m
@@ -322,6 +366,29 @@ func (m *Manager) schedule() {
 		}()
 	}
 	m.pending = keep
+}
+
+// SetLimits changes the concurrency limits while the queue runs. Raising one
+// starts waiting jobs at once; lowering one never stops a running job, it
+// only holds new ones back until the running count is under the limit.
+// Values below 1 keep the current limit.
+func (m *Manager) SetLimits(total, perHost int) {
+	m.mu.Lock()
+	if total > 0 {
+		m.o.Concurrency = total
+	}
+	if perHost > 0 {
+		m.o.PerHost = perHost
+	}
+	m.mu.Unlock()
+	m.kick()
+}
+
+// Limits returns the live concurrency limits.
+func (m *Manager) Limits() (total, perHost int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.o.Concurrency, m.o.PerHost
 }
 
 func (m *Manager) release(r *run) {
@@ -489,17 +556,40 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 		return DownloadResult{}, err
 	}
 
-	reresolved, fellBack := false, false
+	direct := route.Direct
+	if direct == "" {
+		direct = DirectNever
+	}
+	reresolved, fellBack, wentDirect := false, false, false
+	// goDirect leaves the pool for the job's own route (single mode with a
+	// failed proxy): a direct session keeps the recorded parts resumable.
+	goDirect := func(why error) {
+		m.logf(j.ID, "warn", "proxy pool (single): the proxy failed (%s) and direct is %s: resolving the page again directly and resuming", scrub(why.Error()), direct)
+		sess.Close(why)
+		sess, mode, wentDirect = nil, PoolDirect, true
+		if s, err := m.o.Pool(ctx, j.ID, j.Host, PoolDirect, direct, logf); err == nil {
+			sess = s
+		} else {
+			mode = "" // still direct, only without resuming recorded parts
+		}
+	}
 	for {
 		if mode != "" && sess == nil {
 			if m.o.Pool == nil {
-				return fail(fmt.Errorf("%w: rule %s asks for the proxy pool (%s), but this server has none", core.ErrInvalid, route.Rule, mode))
+				m.logf(j.ID, "info", "proxy pool: this server runs without one (HYDRA_POOL=off); rule %s asks for %s, going direct", route.Rule, mode)
+				mode = ""
+			} else {
+				s, err := m.o.Pool(ctx, j.ID, j.Host, mode, direct, logf)
+				switch {
+				case errors.Is(err, ErrPoolOff):
+					m.logf(j.ID, "info", "proxy pool: %s; rule %s asks for %s, going direct", err.Error(), route.Rule, mode)
+					mode = ""
+				case err != nil:
+					return fail(fmt.Errorf("proxy pool: %w", err))
+				default:
+					sess = s
+				}
 			}
-			s, err := m.o.Pool(ctx, j.ID, j.Host, mode, logf)
-			if err != nil {
-				return fail(fmt.Errorf("proxy pool: %w", err))
-			}
-			sess = s
 		}
 		proxy := route.Proxy
 		if sess != nil && sess.Proxy() != "" {
@@ -509,6 +599,10 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 		m.setStatus(j, core.StatusResolving, "resolving")
 		m.logf(j.ID, "info", "resolving %s (rule %s)", j.Request.PageURL, route.Rule)
 		res, err := m.o.Resolve(ctx, j.Request, proxy, quality, logf)
+		if err != nil && ctx.Err() == nil && mode == PoolSingle && direct != DirectNever && !wentDirect && m.o.IsProxyFailure(err) {
+			goDirect(err)
+			continue
+		}
 		if err != nil {
 			if res != nil {
 				// Keep what was considered so the job page can show why
@@ -538,6 +632,9 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 			Resolved: res, RelPath: rel, Overwrite: overwrite, Proxy: proxy,
 			Quality: quality, SkipAds: skipAds, PoolMode: mode, Pool: sess,
 		}, &sink{m: m, job: j, scrub: scrub})
+		if src, ok := dl.(interface{ Pieces() PieceMaps }); ok {
+			m.keepPieces(j.ID, src.Pieces())
+		}
 		r.mu.Lock()
 		r.dl = dl
 		if r.paused {
@@ -560,6 +657,10 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 			m.markIPBound(j.Host)
 			sess.Close(err)
 			sess, mode, fellBack = nil, PoolSingle, true
+			continue
+		}
+		if ctx.Err() == nil && mode == PoolSingle && direct != DirectNever && !wentDirect && m.o.IsProxyFailure(err) {
+			goDirect(err)
 			continue
 		}
 		if !reresolved && ctx.Err() == nil && m.o.IsExpired(err) {
@@ -685,6 +786,12 @@ func (s *sink) Progress(p core.Progress) {
 	s.m.bus.publish(core.Event{Type: "progress", JobID: s.job.ID, Progress: &p})
 }
 
+// Pieces forwards a piece-map delta (media.PieceSink). Carriers are proxy
+// host:port only, never credentials.
+func (s *sink) Pieces(d *core.PieceDelta) {
+	s.m.bus.publish(core.Event{Type: "pieces", JobID: s.job.ID, Pieces: d})
+}
+
 func (s *sink) Log(level, msg string) {
 	if s.scrub != nil {
 		msg = s.scrub(msg)
@@ -696,7 +803,10 @@ func (s *sink) Log(level, msg string) {
 /* web.Jobs                                                            */
 /* ------------------------------------------------------------------ */
 
-var _ web.Jobs = (*Manager)(nil)
+var (
+	_ web.Jobs      = (*Manager)(nil)
+	_ web.JobPieces = (*Manager)(nil) // the job page's Pieces panel
+)
 
 // Submit validates and enqueues a request.
 func (m *Manager) Submit(ctx context.Context, req core.Request) (*core.Job, error) {
@@ -959,11 +1069,71 @@ func (m *Manager) Delete(ctx context.Context, id string, removeFile bool) error 
 		}
 	}
 	m.logs.drop(id)
+	m.dropPieces(id)
 	if err := m.o.Store.DeleteJob(ctx, id); err != nil {
 		return err
 	}
 	m.bus.publish(core.Event{Type: "removed", JobID: id})
 	return nil
+}
+
+// keepPieces records a job's current piece map, dropping the oldest
+// finished job's beyond keptPieceMaps.
+func (m *Manager) keepPieces(id string, src PieceMaps) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.pieceMaps[id]; !ok {
+		m.pieceOrder = append(m.pieceOrder, id)
+	}
+	m.pieceMaps[id] = src
+	for len(m.pieceOrder) > keptPieceMaps {
+		old := m.pieceOrder[0]
+		if _, running := m.active[old]; running {
+			break
+		}
+		m.pieceOrder = m.pieceOrder[1:]
+		delete(m.pieceMaps, old)
+	}
+}
+
+func (m *Manager) dropPieces(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pieceMaps, id)
+	for i, x := range m.pieceOrder {
+		if x == id {
+			m.pieceOrder = append(m.pieceOrder[:i], m.pieceOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// Pieces returns a job's piece map: its running download's, or the last
+// one's (in memory only; a restart forgets them). ErrNotFound when there is
+// none.
+func (m *Manager) Pieces(_ context.Context, id string) (*core.PieceMap, error) {
+	m.mu.Lock()
+	src := m.pieceMaps[id]
+	m.mu.Unlock()
+	if src == nil {
+		return nil, fmt.Errorf("%w: no piece map for job %s", core.ErrNotFound, id)
+	}
+	return src.Snapshot(), nil
+}
+
+// Piece returns one piece of a job's map in detail.
+func (m *Manager) Piece(_ context.Context, id string, track, i int) (*core.PieceInfo, error) {
+	m.mu.Lock()
+	src := m.pieceMaps[id]
+	m.mu.Unlock()
+	if src == nil {
+		return nil, fmt.Errorf("%w: no piece map for job %s", core.ErrNotFound, id)
+	}
+	p, ok := src.Piece(track, i)
+	if !ok {
+		return nil, fmt.Errorf("%w: no piece %d in track %d", core.ErrNotFound, i, track)
+	}
+	return &p, nil
 }
 
 // Subscribe streams events.
@@ -991,6 +1161,7 @@ func (m *Manager) Stats(ctx context.Context) (web.Stats, error) {
 	for _, p := range m.progress {
 		s.SpeedBps += p.SpeedBps
 	}
+	s.Running, s.Slots, s.PerHost = len(m.active), m.o.Concurrency, m.o.PerHost
 	m.mu.Unlock()
 	return s, nil
 }

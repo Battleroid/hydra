@@ -53,6 +53,8 @@ type Job struct {
 
 	// pieces is the spread-mode state when Spec.Pieces is set (see pieces.go).
 	pieces *pieceSet
+	// pm is the piece map every download path fills in (piecemap.go).
+	pm *pieceMap
 
 	// claimed is the output placeholder this job created to reserve its name.
 	// If the job does not complete it is removed: the claim guarantees the path
@@ -71,7 +73,7 @@ func NewJob(id string, spec Spec, sink Sink) *Job {
 	if sink == nil {
 		sink = nopSink{}
 	}
-	j := &Job{id: id, spec: spec, sink: sink, resumeCh: make(chan struct{}), ctx: context.Background()}
+	j := &Job{id: id, spec: spec, sink: sink, resumeCh: make(chan struct{}), ctx: context.Background(), pm: newPieceMap()}
 	j.stageVal.Store(StageStarting)
 	j.pctOverride.Store(-1)
 	if spec.Duration > 0 {
@@ -202,6 +204,7 @@ func (j *Job) reportLoop(stop <-chan struct{}) {
 			}
 			lastBytes, lastTime = cur, now
 			j.emitProgress(speed)
+			j.emitPieces(false)
 		}
 	}
 }
@@ -282,6 +285,9 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 			_ = os.Remove(j.claimed)
 		}
 		if j.pieces != nil {
+			if ok {
+				j.pieces.directSummary()
+			}
 			j.pieces.close()
 		}
 		j.claimed = ""
@@ -293,6 +299,7 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 		j.tmpDir = ""
 		close(stop)
 		wg.Wait()
+		j.emitPieces(true) // the final map, after the report loop's last delta
 	}
 
 	defer func() {

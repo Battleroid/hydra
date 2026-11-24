@@ -524,9 +524,8 @@ func findRepresentation(doc *mpdDoc, base string, period *mpdPeriod, periodDurat
 /* ------------------------------------------------------------------ */
 
 func downloadDashTrack(j *Job, f *fetcher, track *dashTrack, dest string) error {
-	run := track.Segments
+	run := j.segmentTrack(trackName(dest), track.Segments, track.Segments)
 	if track.Init != nil {
-		run = append([]hlsSegment(nil), run...)
 		for i := range run {
 			run[i].Init = track.Init
 		}

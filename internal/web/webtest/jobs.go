@@ -29,6 +29,7 @@ type Jobs struct {
 	subs     map[chan core.Event]struct{}
 	seq      int
 	now      func() time.Time
+	pieces   map[string]PieceSource
 
 	// SubmitErr, when set, is returned by Submit (for error-path tests).
 	SubmitErr error
@@ -450,6 +451,7 @@ func (j *Jobs) Stats(_ context.Context) (web.Stats, error) {
 			s.Failed++
 		}
 	}
+	s.Running, s.Slots, s.PerHost = s.Active, 3, 2
 	return s, nil
 }
 

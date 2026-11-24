@@ -215,11 +215,13 @@ type LogLine struct {
 }
 
 // Event is pushed to SSE subscribers. Type is "job" (Job set: state changed),
-// "progress" (JobID + Progress), "log" (Log set) or "removed" (JobID).
+// "progress" (JobID + Progress), "log" (Log set), "pieces" (JobID + Pieces:
+// a piece-map delta) or "removed" (JobID).
 type Event struct {
-	Type     string    `json:"type"`
-	JobID    string    `json:"jobId"`
-	Job      *Job      `json:"job,omitempty"`
-	Progress *Progress `json:"progress,omitempty"`
-	Log      *LogLine  `json:"log,omitempty"`
+	Type     string      `json:"type"`
+	JobID    string      `json:"jobId"`
+	Job      *Job        `json:"job,omitempty"`
+	Progress *Progress   `json:"progress,omitempty"`
+	Log      *LogLine    `json:"log,omitempty"`
+	Pieces   *PieceDelta `json:"pieces,omitempty"`
 }

@@ -53,6 +53,13 @@ type Spec struct {
 	// PieceTimeout ends a piece try that has received nothing for this long;
 	// 0 = 30s. It only applies with Pieces.
 	PieceTimeout time.Duration
+	// DirectFallback lets a piece the pool proxies cannot carry go over the
+	// job's own route (Proxy, or direct) instead of failing the download:
+	// when Pieces has no proxy left to hand out, or the piece used up its
+	// tries through pool proxies. A link refused through two proxies before
+	// any got through (ErrIPBound) still fails: the queue retries it in
+	// single mode.
+	DirectFallback bool
 
 	SegmentConcurrency int           // parallel segment fetches; 0 = 4, max 32
 	RetryLimit         int           // retries per request; 0 = 3, negative = none
@@ -87,11 +94,31 @@ type ProxyChooser interface {
 	// must be called exactly once, when the try ends: ok with the bytes it
 	// carried, or the HTTP status that failed it (0 for a connection or
 	// content failure, PieceCanceled when the try was abandoned and says
-	// nothing about the proxy).
+	// nothing about the proxy). A proxyURL of "" (DirectCarrier) sends the
+	// try over the job's own route.
 	Pick(ctx context.Context, piece, attempt int) (proxyURL string, report func(ok bool, bytes int64, status int), err error)
 	// Width is how many pieces may be in flight at once.
 	Width() int
 }
+
+// DirectCarrier is the proxy URL a ProxyChooser returns for a try that goes
+// over the job's own route rather than a pool proxy (direct mix).
+const DirectCarrier = ""
+
+// DirectPieces is a ProxyChooser with no proxies: every piece goes over the
+// job's own route, N at a time. A job that left the pool part-way (single
+// mode, its proxy died) uses it to resume the parts it already recorded.
+type DirectPieces struct{ N int }
+
+// Pick implements ProxyChooser.
+func (DirectPieces) Pick(context.Context, int, int) (string, func(bool, int64, int), error) {
+	return DirectCarrier, func(bool, int64, int) {}, nil
+}
+
+// Width implements ProxyChooser.
+func (d DirectPieces) Width() int { return max(d.N, 1) }
+
+func (DirectPieces) directOnly() bool { return true }
 
 // PieceCanceled is the status of a piece try that was abandoned (the job was
 // canceled or a sibling failed): no verdict on the proxy.

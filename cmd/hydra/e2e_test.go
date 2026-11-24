@@ -63,8 +63,8 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 	q := queue.New(queue.Options{
-		Store: st, Router: routerAdapter(eng, cfg.PoolDefault), Resolve: resolverAdapter(cfg, extractHooks()),
-		Download: downloaderAdapter(cfg), IsExpired: isExpired, IsPermanent: isPermanent,
+		Store: st, Router: routerAdapter(eng, fixedLive(cfg)), Resolve: resolverAdapter(cfg, extractHooks()),
+		Download: downloaderAdapter(cfg, fixedLive(cfg)), IsExpired: isExpired, IsPermanent: isPermanent,
 		Backoff: []time.Duration{50 * time.Millisecond}, MaxAttempts: 2,
 	})
 	if err := q.Start(context.Background()); err != nil {
@@ -184,10 +184,10 @@ func TestE2EExpiryBetweenResolveAndDownload(t *testing.T) {
 	eng, _ := router.NewEngine(rulesPath)
 	st, _ := store.Open(context.Background(), filepath.Join(dir, "x.db"))
 	defer func() { _ = st.Close() }()
-	real := downloaderAdapter(cfg)
+	real := downloaderAdapter(cfg, fixedLive(cfg))
 	first := true
 	q := queue.New(queue.Options{
-		Store: st, Router: routerAdapter(eng, cfg.PoolDefault), Resolve: resolverAdapter(cfg, extractHooks()),
+		Store: st, Router: routerAdapter(eng, fixedLive(cfg)), Resolve: resolverAdapter(cfg, extractHooks()),
 		Download: func(id string, in queue.DownloadInput, sink queue.Sink) queue.Download {
 			if first {
 				first = false

@@ -184,6 +184,7 @@ type Pool struct {
 	tomb     map[string]time.Time // evicted list proxies kept out until then
 	changed  chan struct{}        // closed and replaced when leasability may have changed
 	checking int
+	live     Live // the knobs SetLive changes while the pool runs
 
 	fileSig fileSig
 
@@ -198,6 +199,7 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 		o: o, proxies: map[string]*proxy{}, sources: map[string]*source{},
 		recent: map[string]map[string]time.Time{}, tomb: map[string]time.Time{},
 		changed: make(chan struct{}),
+		live:    Live{Enabled: true, PerProxy: o.PerProxy, Max: o.Max, CheckInterval: o.CheckInterval},
 	}
 	for _, raw := range o.Sources {
 		u, scheme, err := ParseSource(raw)
@@ -265,6 +267,55 @@ func (px *proxy) row() store.ProxyRow {
 	}
 }
 
+// Live are the pool's settings that change while it runs (the settings
+// page). Options give their starting values.
+type Live struct {
+	// Enabled false pauses list fetches and health checks. Running jobs keep
+	// their leases; the queue stops opening new pool sessions.
+	Enabled       bool
+	PerProxy      int           // pieces in flight per proxy, for choosers built after the change
+	Max           int           // pool size cap; lowering it drops nothing, only stops additions
+	CheckInterval time.Duration // re-check healthy proxies this often
+}
+
+// SetLive applies new live settings. Zero numbers keep the current value.
+func (p *Pool) SetLive(l Live) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	was := p.live.Enabled
+	p.live.Enabled = l.Enabled
+	if l.PerProxy > 0 {
+		p.live.PerProxy = l.PerProxy
+	}
+	if l.Max > 0 {
+		p.live.Max = l.Max
+	}
+	if l.CheckInterval > 0 {
+		p.live.CheckInterval = l.CheckInterval
+	}
+	if was != l.Enabled {
+		state := "paused: no list fetches or health checks until it is switched on"
+		if l.Enabled {
+			state = "running again"
+		}
+		p.o.Log.Info("proxy pool " + state)
+	}
+	p.signal()
+}
+
+// LiveSettings returns the live settings.
+func (p *Pool) LiveSettings() Live {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.live
+}
+
+func (p *Pool) enabled() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.live.Enabled
+}
+
 // Start runs the scheduler (health checks, list refreshes, proxies.txt
 // reloads, eviction, stats flushing) until ctx ends or Close.
 func (p *Pool) Start(ctx context.Context) {
@@ -288,8 +339,10 @@ func (p *Pool) loop(ctx context.Context) {
 	lastFlush, lastFile := p.o.Now(), p.o.Now()
 	for {
 		now := p.o.Now()
-		p.scheduleChecks(ctx, now)
-		p.scheduleSources(ctx, now)
+		if p.enabled() {
+			p.scheduleChecks(ctx, now)
+			p.scheduleSources(ctx, now)
+		}
 		p.evict(ctx, now)
 		if now.Sub(lastFile) >= p.o.FilePoll {
 			p.reloadFile(ctx)
@@ -337,7 +390,7 @@ func (p *Pool) add(entries []Entry, src string, now time.Time) AddResult {
 			c.Skipped++
 			continue
 		}
-		if len(p.proxies) >= p.o.Max && !p.makeRoom() {
+		if len(p.proxies) >= p.live.Max && !p.makeRoom() {
 			c.Skipped++
 			continue
 		}

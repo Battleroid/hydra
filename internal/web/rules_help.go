@@ -47,6 +47,7 @@ func RuleKeys() []RuleRef {
 		{Name: "quality", Usage: "quality: { maxHeight: 1080, highFps: false }", Summary: "Optional. Never pick a variant taller than maxHeight (0 means no limit); highFps lets variants above 31 frames per second win."},
 		{Name: "overwrite", Usage: "overwrite: skip", Summary: "Optional. What to do when the destination exists: rename (add a number), overwrite, or skip. Without it the file's defaults.overwrite applies."},
 		{Name: "pool", Usage: "pool: spread", Summary: "Optional. Use the proxy pool (Proxies page): off; single, one pool proxy for the page fetch and the whole download (for links tied to an IP); or spread, the file's ranges or segments split across several proxies. Without it HYDRA_POOL_DEFAULT applies. Cannot be combined with proxy."},
+		{Name: "direct", Usage: "direct: fallback", Summary: "Optional, with pool. Whether this server's own connection may help: never, pool proxies only (the job fails when they do); fallback, pieces the proxies cannot carry go direct, and a job with no proxy to lease runs direct; or mix, in spread the direct connection is one more carrier next to the proxies. Without it the Direct connection setting applies (HYDRA_POOL_DIRECT, default fallback)."},
 	}
 }
 

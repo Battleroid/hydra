@@ -42,6 +42,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
 )
 
 const (
@@ -66,10 +68,18 @@ type pieceSet struct {
 
 	next atomic.Int64 // piece ids for segments
 
+	allDirect bool        // DirectPieces: every piece over the job's own route
+	fallback  bool        // Spec.DirectFallback
+	track     *pieceTrack // the piece map of the ranged download in progress
+
+	directPieces atomic.Int64 // pieces the job's own route carried
+	directBytes  atomic.Int64
+	fellBack     atomic.Bool // the fallback line was logged
+
 	mu       sync.Mutex
 	clients  map[string]*http.Client
 	trs      []*http.Transport
-	ok       int                 // pieces that got through a pool proxy
+	ok       int                 // pieces that got through a pool proxy (direct ones do not count)
 	tlsOK    map[string]bool     // hosts whose certificate verified in this job
 	suspects map[string][]string // host -> proxies that failed its certificate first
 	failures int                 // failed tries, for log throttling
@@ -86,6 +96,10 @@ func newPieceSet(j *Job, base *fetcher) *pieceSet {
 	if ps.timeout <= 0 {
 		ps.timeout = defaultPieceTimeout
 	}
+	if d, ok := ps.ch.(interface{ directOnly() bool }); ok && d.directOnly() {
+		ps.allDirect = true
+	}
+	ps.fallback = j.spec.DirectFallback || ps.allDirect
 	if u, err := url.Parse(j.spec.URL); err == nil {
 		ps.credHost = u.Hostname()
 		if u.Scheme == "https" {
@@ -173,6 +187,7 @@ type pieceTry struct {
 	cancel context.CancelCauseFunc
 	timer  *time.Timer
 	proxy  string
+	direct bool // the job's own route (mix): trusted, and no proxy verdicts
 	report func(ok bool, bytes int64, status int)
 	done   bool
 }
@@ -184,17 +199,22 @@ func (ps *pieceSet) begin(ctx context.Context, piece, attempt int) (*pieceTry, e
 	if err != nil {
 		return nil, err
 	}
-	c, err := ps.client(proxy)
-	if err != nil {
-		report(false, 0, 0)
-		return nil, fmt.Errorf("pool proxy %s: %w", proxyAddr(proxy), err)
+	direct := proxy == DirectCarrier
+	c := ps.base.client
+	if !direct {
+		if c, err = ps.client(proxy); err != nil {
+			report(false, 0, 0)
+			return nil, fmt.Errorf("pool proxy %s: %w", proxyAddr(proxy), err)
+		}
 	}
 	tctx, cancel := context.WithCancelCause(ctx)
-	t := &pieceTry{ctx: tctx, cancel: cancel, proxy: proxy, report: report}
+	t := &pieceTry{ctx: tctx, cancel: cancel, proxy: proxy, direct: direct, report: report}
 	t.timer = time.AfterFunc(ps.timeout, func() { cancel(errPieceStalled) })
 	f := *ps.base
 	f.client = c
-	f.creds = ps.credsOK
+	if !direct {
+		f.creds = ps.credsOK
+	}
 	gate := ps.base.gate
 	f.gate = func(ctx context.Context) error {
 		t.timer.Stop()
@@ -314,6 +334,15 @@ func (ps *pieceSet) failed(what string, t *pieceTry, err error, r *refusals) err
 	n := ps.failures
 	ok := ps.ok
 	ps.mu.Unlock()
+	if t.direct {
+		if refusal(err) != nil {
+			return err // the job's own route was refused: the link, not a proxy (the queue re-resolves)
+		}
+		if n < maxPieceLogs {
+			ps.j.logf("warn", "%s direct failed: %v; trying again", what, err)
+		}
+		return nil
+	}
 	if he := refusal(err); he != nil && r.add(t.proxy, he.Status) {
 		if ok == 0 {
 			return fmt.Errorf("%w: HTTP %d through %d pool proxies while the job's own route was let in", ErrIPBound, he.Status, len(r.proxies))
@@ -330,10 +359,105 @@ func (ps *pieceSet) failed(what string, t *pieceTry, err error, r *refusals) err
 	return nil
 }
 
-func (ps *pieceSet) succeeded() {
+func (ps *pieceSet) succeeded(t *pieceTry, n int64) {
+	if t.direct {
+		ps.directPieces.Add(1)
+		ps.directBytes.Add(n)
+		return
+	}
 	ps.mu.Lock()
 	ps.ok++
 	ps.mu.Unlock()
+}
+
+// goDirect says whether a piece the pool could not carry may go over the
+// job's own route, and logs the first time it does.
+func (ps *pieceSet) goDirect(ctx context.Context, why error) bool {
+	if !ps.fallback || ctx.Err() != nil {
+		return false
+	}
+	if !ps.allDirect && ps.fellBack.CompareAndSwap(false, true) {
+		ps.j.logf("warn", "proxy pool: proxies failing (%v); continuing direct for the pieces they cannot carry", why)
+	}
+	return true
+}
+
+// directSummary is the job's closing line on what its own route carried.
+func (ps *pieceSet) directSummary() {
+	if n := ps.directPieces.Load(); n > 0 && !ps.allDirect {
+		ps.j.logf("info", "direct connection carried %d pieces (%s); pool proxies carried %d", n, humanSize(ps.directBytes.Load()), ps.proxyPieces())
+	}
+}
+
+func (ps *pieceSet) proxyPieces() int {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return ps.ok
+}
+
+// rangeDirect finishes [start+done, end] of a part over the job's own route
+// with its usual retries (copyRange in direct.go). end < 0: the whole file,
+// from the start.
+func (ps *pieceSet) rangeDirect(ctx context.Context, piece int, rawURL string, start, done, end int64, w io.WriterAt, reset func() error) (int64, error) {
+	tk := ps.track
+	tk.begin(piece, core.CarrierDirect)
+	if end < 0 {
+		if done > 0 {
+			ps.base.uncount(done)
+			tk.discard(piece, done)
+			if err := reset(); err != nil {
+				return 0, err
+			}
+		}
+		n, err := copyRange(ctx, ps.base, rawURL, 0, -1, w, false, func() error {
+			tk.restart("") // nothing was credited yet: a stream is credited when it completes
+			return reset()
+		})
+		if err == nil {
+			ps.directPieces.Add(1)
+			ps.directBytes.Add(n)
+			tk.kept(piece, core.CarrierDirect, n)
+			tk.finish(piece, core.CarrierDirect)
+		} else {
+			tk.fail(piece)
+		}
+		return n, err
+	}
+	n, err := copyRange(ctx, ps.base, rawURL, start+done, end, w, true, nil)
+	tk.kept(piece, core.CarrierDirect, n)
+	if err == nil && start+done+n != end+1 {
+		err = fmt.Errorf("range %d-%d came back short (%d bytes)", start+done, end, n)
+	}
+	if err == nil {
+		ps.directPieces.Add(1)
+		ps.directBytes.Add(n)
+		tk.finish(piece, core.CarrierDirect)
+	} else {
+		tk.fail(piece)
+	}
+	return done + n, err
+}
+
+// segmentDirect fetches a segment over the job's own route, with its usual
+// retries, as a download without the pool would.
+func (ps *pieceSet) segmentDirect(ctx context.Context, seg hlsSegment, decrypt func([]byte) ([]byte, error)) ([]byte, error) {
+	seg.pt.begin(seg.pi, core.CarrierDirect)
+	data, err := ps.base.bytes(ctx, seg.URL, seg.ByteRange)
+	if err != nil {
+		seg.pt.fail(seg.pi)
+		return nil, err
+	}
+	n := int64(len(data))
+	if data, err = decrypt(data); err != nil {
+		seg.pt.fail(seg.pi)
+		return nil, err
+	}
+	ps.directPieces.Add(1)
+	ps.directBytes.Add(n)
+	seg.pt.add(seg.pi, n)
+	seg.pt.kept(seg.pi, core.CarrierDirect, n)
+	seg.pt.finish(seg.pi, core.CarrierDirect)
+	return data, nil
 }
 
 // Per-piece retry budget. A piece keeps going to other proxies while the
@@ -463,6 +587,11 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 	var done int64
 	var lastErr error
 	what := fmt.Sprintf("part %d", piece+1)
+	tk := ps.track
+	w = tk.writer(w, piece)
+	if ps.allDirect {
+		return ps.rangeDirect(ctx, piece, rawURL, start, 0, end, w, reset)
+	}
 	var refused refusals
 	b := ps.newBudget()
 	for attempt := 0; b.more(); attempt++ {
@@ -471,29 +600,46 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		}
 		t, err := ps.begin(ctx, piece, attempt)
 		if err != nil {
+			if ps.goDirect(ctx, err) {
+				return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
+			}
 			return done, joinTry(lastErr, err)
 		}
 		if err := b.wait(ctx, ps, t); err != nil {
 			t.finish(ctx, errNoVerdict, 0)
 			if errors.Is(err, errSameProxy) && lastErr != nil {
+				if ps.goDirect(ctx, lastErr) {
+					return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
+				}
 				return done, lastErr
 			}
 			return done, err
 		}
 		if end < 0 && done > 0 {
 			ps.base.uncount(done)
+			tk.discard(piece, done)
 			if err := reset(); err != nil {
 				t.finish(ctx, err, 0)
 				return 0, err
 			}
 			done = 0
 		}
+		carrier := carrierOf(t.proxy)
+		tk.begin(piece, carrier)
 		n, err := ps.fetchRange(t, rawURL, start+done, end, total, w)
 		done += n
 		err = t.cause(err)
 		t.finish(ctx, ps.judge(t, rawURL, err), n)
+		if err == nil || end >= 0 {
+			tk.kept(piece, carrier, n) // a part keeps what a failed try wrote: the next resumes after it
+		}
 		if err == nil {
-			ps.succeeded()
+			tk.finish(piece, carrier)
+		} else {
+			tk.fail(piece)
+		}
+		if err == nil {
+			ps.succeeded(t, n)
 			ps.verified(rawURL)
 			ps.settle(&refused)
 			return done, nil
@@ -506,6 +652,9 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 			return done, stop
 		}
 		lastErr = err
+	}
+	if ps.goDirect(ctx, fmt.Errorf("%s gave up after %d tries", what, b.total)) {
+		return ps.rangeDirect(ctx, piece, rawURL, start, done, end, w, reset)
 	}
 	return done, fmt.Errorf("gave up after %d tries through pool proxies: %w", b.total, lastErr)
 }
@@ -539,7 +688,7 @@ func (ps *pieceSet) fetchRange(t *pieceTry, rawURL string, at, end, total int64,
 		if isHTMLContentType(resp) || looksLikeHTML(head) {
 			return 0, fmt.Errorf("%s returned an HTML page instead of media", shortURL(rawURL))
 		}
-		if strings.EqualFold(resp.Request.URL.Scheme, "http") && !looksLikeMedia(head) {
+		if !t.direct && strings.EqualFold(resp.Request.URL.Scheme, "http") && !looksLikeMedia(head) {
 			return 0, errors.New("plain-HTTP answer through the proxy does not start like a media file")
 		}
 		body = br
@@ -628,13 +777,27 @@ func downloadSpread(j *Job, ps *pieceSet, rawURL, dest string, size int64) (err 
 		}
 	}()
 	partSize, parts := st.PartSize, st.parts()
+	tk := j.pm.addTrack("file", "bytes", parts)
+	for i := range parts {
+		from := int64(i) * partSize
+		to := min(from+partSize, size) - 1
+		tk.span(i, float64(from), float64(to), to-from+1)
+		if st.Done[i] {
+			tk.resumed(i, to-from+1)
+		}
+	}
+	ps.track = tk
 	have, haveParts := st.doneBytes()
 	if haveParts > 0 {
 		j.addBytes(int(have))
 		j.logf("info", "resuming: %d of %d parts (%s) are already downloaded", haveParts, parts, humanSize(have))
 	}
 	width := min(ps.width(), parts-haveParts)
-	j.logf("info", "spreading %s over pool proxies: %d parts of %s, %d at a time", humanSize(size), parts, humanSize(partSize), width)
+	over := "pool proxies"
+	if ps.allDirect {
+		over = "the direct connection"
+	}
+	j.logf("info", "spreading %s over %s: %d parts of %s, %d at a time", humanSize(size), over, parts, humanSize(partSize), width)
 
 	var smu sync.Mutex
 	finished := func(i int) error {
@@ -712,6 +875,7 @@ func downloadSpreadStream(j *Job, ps *pieceSet, rawURL, dest string) (err error)
 		_, err := file.Seek(0, io.SeekStart)
 		return err
 	}
+	ps.track = j.pm.addTrack("file", "bytes", 1)
 	if _, err := ps.copyRange(j.ctx, 0, rawURL, 0, -1, -1, file, reset); err != nil {
 		if j.canceled() {
 			return ErrCanceled
@@ -740,8 +904,12 @@ func firstRealError(errCh <-chan error) error {
 // segment fetches one segment through pool proxies. check turns the raw body
 // into the bytes to keep (decrypting it) or rejects it; a rejection counts
 // against the proxy and the segment is fetched again through another.
-func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]byte) ([]byte, error)) ([]byte, error) {
+func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, decrypt func([]byte) ([]byte, error)) ([]byte, error) {
 	piece := int(ps.next.Add(1))
+	if ps.allDirect {
+		return ps.segmentDirect(ctx, seg, decrypt)
+	}
+	check := segmentCheck(seg.URL, decrypt)
 	var lastErr error
 	var refused refusals
 	b := ps.newBudget()
@@ -751,23 +919,42 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		}
 		t, err := ps.begin(ctx, piece, attempt)
 		if err != nil {
+			if ps.goDirect(ctx, err) {
+				return ps.segmentDirect(ctx, seg, decrypt)
+			}
 			return nil, joinTry(lastErr, err)
 		}
 		if err := b.wait(ctx, ps, t); err != nil {
 			t.finish(ctx, errNoVerdict, 0)
 			if errors.Is(err, errSameProxy) && lastErr != nil {
+				if ps.goDirect(ctx, lastErr) {
+					return ps.segmentDirect(ctx, seg, decrypt)
+				}
 				return nil, lastErr
 			}
 			return nil, err
 		}
+		carrier := carrierOf(t.proxy)
+		seg.pt.begin(seg.pi, carrier)
 		data, n, err := ps.fetchSegment(t, seg)
 		if err == nil {
-			data, err = check(data)
+			if t.direct {
+				data, err = decrypt(data) // the job's own route: no proxy could have altered it
+			} else {
+				data, err = check(data)
+			}
 		}
 		err = t.cause(err)
 		t.finish(ctx, ps.judge(t, seg.URL, err), n)
 		if err == nil {
-			ps.succeeded()
+			seg.pt.add(seg.pi, n)
+			seg.pt.kept(seg.pi, carrier, n)
+			seg.pt.finish(seg.pi, carrier)
+		} else {
+			seg.pt.fail(seg.pi)
+		}
+		if err == nil {
+			ps.succeeded(t, n)
 			ps.verified(seg.URL)
 			ps.settle(&refused)
 			return data, nil
@@ -787,12 +974,18 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		}
 		lastErr = err
 	}
+	if ps.goDirect(ctx, fmt.Errorf("segment %s gave up after %d tries", shortURL(urlPath(seg.URL)), b.total)) {
+		return ps.segmentDirect(ctx, seg, decrypt)
+	}
 	return nil, fmt.Errorf("gave up after %d tries through pool proxies: %w", b.total, lastErr)
 }
 
 // judge is what a finished try reports: refusals and unverified certificate
 // failures carry no verdict yet, interception is reported as tampering.
 func (ps *pieceSet) judge(t *pieceTry, rawURL string, err error) error {
+	if t.direct {
+		return err // no proxy to judge
+	}
 	if err != nil && isTampered(err) {
 		return ps.tamper(t, rawURL)
 	}

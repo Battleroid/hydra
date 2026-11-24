@@ -37,7 +37,7 @@ func (p *Pool) due(px *proxy, now time.Time) bool {
 	case px.state == "":
 		return true
 	case px.state == StateHealthy:
-		return now.Sub(px.lastChecked) >= p.o.CheckInterval
+		return now.Sub(px.lastChecked) >= p.live.CheckInterval
 	default: // cooling or dead: once the bench time is up
 		return !now.Before(px.cooldown)
 	}
