@@ -3,7 +3,7 @@ package media
 // Proxying for the job's own connections and for ffmpeg's.
 //
 // A proxy is one URL: "" (direct), http://[user:pass@]host:port,
-// socks5://[user:pass@]host:port (names resolved locally) or socks5h://...
+// https://[user:pass@]host:port (TLS to the proxy itself), socks5://[user:pass@]host:port (names resolved locally) or socks5h://...
 // (names resolved by the proxy, so DNS never leaks locally). HTTP proxies go
 // through net/http's own proxy support; SOCKS connections are dialled here.
 //
@@ -11,7 +11,10 @@ package media
 // connection fails.
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -30,6 +33,7 @@ var directDialer = &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.S
 type proxyConfig struct {
 	u          *url.URL
 	kind       string // "http" | "socks5"
+	tls        bool   // https:// proxy: TLS to the proxy, then CONNECT
 	remoteDNS  bool   // socks5h
 	addr       string // host:port of the proxy
 	user, pass string
@@ -50,12 +54,14 @@ func parseProxy(raw string) (*proxyConfig, error) {
 	switch strings.ToLower(u.Scheme) {
 	case "http":
 		pc.kind, defPort = "http", "8080"
+	case "https":
+		pc.kind, pc.tls, defPort = "http", true, "443"
 	case "socks5":
 		pc.kind = "socks5"
 	case "socks5h":
 		pc.kind, pc.remoteDNS = "socks5", true
 	default:
-		return nil, fmt.Errorf("unsupported proxy scheme %q (want http, socks5 or socks5h)", u.Scheme)
+		return nil, fmt.Errorf("unsupported proxy scheme %q (want http, https, socks5 or socks5h)", u.Scheme)
 	}
 	port := u.Port()
 	if port == "" {
@@ -103,6 +109,61 @@ func (pc *proxyConfig) DialContext(ctx context.Context, network, addr string) (n
 	}
 	return conn, nil
 }
+
+// connectDial opens a tunnel to addr through an HTTP or HTTPS proxy with
+// CONNECT. net/http does this itself for its own requests; the ffmpeg relay
+// needs it for an https:// proxy.
+func (pc *proxyConfig) connectDial(ctx context.Context, _, addr string) (net.Conn, error) {
+	conn, err := directDialer.DialContext(ctx, "tcp", pc.addr)
+	if err != nil {
+		return nil, fmt.Errorf("proxy %s is not reachable: %w", pc.addr, err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	if pc.tls {
+		tc := tls.Client(conn, &tls.Config{ServerName: pc.u.Hostname(), MinVersion: tls.VersionTLS12})
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("proxy %s: TLS: %w", pc.addr, err)
+		}
+		conn = tc
+	}
+	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: http.Header{}}
+	if pc.user != "" {
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(pc.user+":"+pc.pass)))
+	}
+	if err := req.Write(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("proxy %s: no CONNECT reply: %w", pc.addr, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("proxy %s refused CONNECT to %s: %s", pc.addr, addr, resp.Status)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	if br.Buffered() > 0 {
+		return &bufConn{Conn: conn, r: br}, nil
+	}
+	return conn, nil
+}
+
+// bufConn keeps bytes a reader buffered past the CONNECT reply.
+type bufConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // resolveLocally turns host:port into ip:port (socks5 without the h).
 func resolveLocally(ctx context.Context, addr string) (string, error) {
@@ -371,10 +432,14 @@ func ffmpegProxyArgs(proxy string) ([]string, func(), error) {
 	if pc == nil {
 		return nil, func() {}, nil
 	}
-	if pc.kind == "http" {
+	if pc.kind == "http" && !pc.tls {
 		return []string{"-http_proxy", pc.u.String()}, func() {}, nil
 	}
-	rl, err := startRelay(pc.DialContext)
+	dial := pc.DialContext
+	if pc.tls {
+		dial = pc.connectDial // ffmpeg cannot speak TLS to a proxy
+	}
+	rl, err := startRelay(dial)
 	if err != nil {
 		return nil, func() {}, err
 	}

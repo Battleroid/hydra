@@ -102,6 +102,9 @@ func segmentConcurrency(n int) int {
 // segment lets every later one finish and pile up in memory behind it.
 func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out *os.File) error {
 	conc := segmentConcurrency(j.spec.SegmentConcurrency)
+	if j.pieces != nil {
+		conc = j.pieces.width() // parallelism follows the proxies leased
+	}
 	if len(segs) < conc {
 		conc = len(segs)
 	}
@@ -136,7 +139,7 @@ func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out
 			go func(idx int) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				data, err := fetchSegment(ctx, f, keys, segs[idx])
+				data, err := fetchSegmentVia(ctx, f, j.pieces, keys, segs[idx])
 				select {
 				case resCh <- segResult{idx: idx, data: data, err: err}:
 				case <-ctx.Done():
@@ -192,29 +195,45 @@ func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out
 }
 
 func fetchSegment(ctx context.Context, f *fetcher, keys *keyCache, seg hlsSegment) ([]byte, error) {
-	data, err := f.bytes(ctx, seg.URL, seg.ByteRange)
-	if err != nil {
-		return nil, err
+	return fetchSegmentVia(ctx, f, nil, keys, seg)
+}
+
+// fetchSegmentVia fetches and decrypts one segment, through pool proxies
+// when ps is set. Keys always come through f, the job's own route.
+func fetchSegmentVia(ctx context.Context, f *fetcher, ps *pieceSet, keys *keyCache, seg hlsSegment) ([]byte, error) {
+	var key []byte
+	if seg.Key != nil {
+		switch strings.ToUpper(seg.Key.Method) {
+		case "AES-128":
+			k, err := keys.get(ctx, f, seg.Key.URI)
+			if err != nil {
+				return nil, err
+			}
+			key = k
+		case "SAMPLE-AES", "SAMPLE-AES-CTR":
+			return nil, fmt.Errorf("%w (%s)", ErrDRM, seg.Key.Method)
+		default:
+			return nil, fmt.Errorf("unsupported encryption method %q", seg.Key.Method)
+		}
 	}
-	if seg.Key == nil {
-		return data, nil
-	}
-	switch strings.ToUpper(seg.Key.Method) {
-	case "AES-128":
-		key, err := keys.get(ctx, f, seg.Key.URI)
-		if err != nil {
-			return nil, err
+	decrypt := func(data []byte) ([]byte, error) {
+		if key == nil {
+			return data, nil
 		}
 		iv := seg.Key.IV
 		if len(iv) != 16 {
 			iv = ivForSequence(seg.Seq)
 		}
 		return decryptAES128(data, key, iv)
-	case "SAMPLE-AES", "SAMPLE-AES-CTR":
-		return nil, fmt.Errorf("%w (%s)", ErrDRM, seg.Key.Method)
-	default:
-		return nil, fmt.Errorf("unsupported encryption method %q", seg.Key.Method)
 	}
+	if ps != nil {
+		return ps.segment(ctx, seg, segmentCheck(seg.URL, decrypt))
+	}
+	data, err := f.bytes(ctx, seg.URL, seg.ByteRange)
+	if err != nil {
+		return nil, err
+	}
+	return decrypt(data)
 }
 
 /* ------------------------------------------------------------------ */
@@ -297,7 +316,7 @@ func writeRun(j *Job, f *fetcher, keys *keyCache, run []hlsSegment, dest string)
 		}
 	}()
 	if init := run[0].Init; init != nil {
-		data, err := fetchSegment(j.ctx, f, keys, *init)
+		data, err := fetchSegmentVia(j.ctx, f, j.pieces, keys, *init)
 		if err != nil {
 			return fmt.Errorf("initialization segment: %w", err)
 		}

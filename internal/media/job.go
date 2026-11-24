@@ -51,6 +51,9 @@ type Job struct {
 
 	tmpDir string
 
+	// pieces is the spread-mode state when Spec.Pieces is set (see pieces.go).
+	pieces *pieceSet
+
 	// claimed is the output placeholder this job created to reserve its name.
 	// If the job does not complete it is removed: the claim guarantees the path
 	// did not exist before, so anything there was written by this job.
@@ -276,6 +279,9 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 		if !ok && j.claimed != "" {
 			_ = os.Remove(j.claimed)
 		}
+		if j.pieces != nil {
+			j.pieces.close()
+		}
 		j.claimed = ""
 		releaseWorkDir(j.tmpDir)
 		j.tmpDir = ""
@@ -355,6 +361,9 @@ func newJobFetcher(j *Job) (*fetcher, error) {
 	}
 	f.onBytes = j.addBytes
 	f.gate = j.gate
+	if j.spec.Pieces != nil && j.pieces == nil {
+		j.pieces = newPieceSet(j, f)
+	}
 	return f, nil
 }
 

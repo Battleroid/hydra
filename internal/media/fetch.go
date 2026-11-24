@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,11 @@ func newTransport(proxy string) (*http.Transport, error) {
 	return transport, nil
 }
 
+// NewProxyTransport returns a transport that goes through proxy (see
+// Spec.Proxy; "" = direct) and never falls back to direct. The caller owns it
+// and should CloseIdleConnections when done.
+func NewProxyTransport(proxy string) (*http.Transport, error) { return newTransport(proxy) }
+
 // NewHTTPClient returns a client that goes through proxy (see Spec.Proxy) and
 // has a cookie jar. It has no overall timeout: a long segment on a slow line
 // is legitimate, so callers bound requests with their context.
@@ -180,6 +186,9 @@ type fetcher struct {
 	onBytes func(int)
 	// gate blocks while the job is paused.
 	gate func(context.Context) error
+	// creds, when set, says whether a URL may receive the Cookie and
+	// Authorization headers (pool proxies: only HTTPS to the media's domain).
+	creds func(*url.URL) bool
 }
 
 func newFetcher(h core.Headers, retries int, backoff time.Duration, limitKBps int, proxy string) (*fetcher, error) {
@@ -199,7 +208,12 @@ func newFetcher(h core.Headers, retries int, backoff time.Duration, limitKBps in
 	}, nil
 }
 
-func (f *fetcher) request(ctx context.Context, method, url, byteRange string) (*http.Request, error) {
+func (f *fetcher) request(ctx context.Context, method, rawURL, byteRange string) (*http.Request, error) {
+	sendCreds := true
+	if f.creds != nil {
+		u, err := url.Parse(rawURL)
+		sendCreds = err == nil && f.creds(u)
+	}
 	h := http.Header{}
 	ua := f.headers.UserAgent
 	if ua == "" {
@@ -214,14 +228,14 @@ func (f *fetcher) request(ctx context.Context, method, url, byteRange string) (*
 	if f.headers.Origin != "" {
 		h.Set("Origin", f.headers.Origin)
 	}
-	if f.headers.Cookie != "" {
+	if f.headers.Cookie != "" && sendCreds {
 		h.Set("Cookie", f.headers.Cookie)
 	}
-	if f.headers.Authorization != "" {
+	if f.headers.Authorization != "" && sendCreds {
 		h.Set("Authorization", f.headers.Authorization)
 	}
 	ctx = context.WithValue(ctx, origHeadersKey{}, h.Clone())
-	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
