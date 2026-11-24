@@ -220,6 +220,7 @@ func (rd *Renderer) funcs() template.FuncMap {
 		"mark":      brandMark,
 		"truncmid":  truncMid,
 		"pathesc":   pathEscape,
+		"libhref":   libraryHref,
 		"pathdir":   parentRel,
 		"plural": func(n int, one, many string) string {
 			if n == 1 {

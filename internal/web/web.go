@@ -145,6 +145,9 @@ func (s *Server) routes() {
 	rt.Handle("GET /events", s.events, Session())
 
 	rt.Handle("GET /library", s.libraryPage, Session())
+	rt.Handle("GET /library/folder", s.libraryFolder, Session())
+	rt.Handle("GET /library/tree", s.libraryTree, Session())
+	rt.Handle("GET /library/tally", s.libraryTally, Session())
 	rt.Handle("POST /library/move", s.libraryMove, Session())
 	rt.Handle("POST /library/delete", s.libraryDelete, Session())
 

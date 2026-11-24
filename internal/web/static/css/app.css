@@ -108,3 +108,25 @@ kit's own motion already honours it.
 
 /* ---- settings ---- */
 .app-tokenform { align-items: end; flex-wrap: wrap; }
+
+/* ---- library: folder tree | file pane | preview ---- */
+.app-lib { height: var(--lib-h, 36rem); }
+.app-lib__tree { padding: var(--space-2); }
+.app-lib__main { overflow: hidden; }
+.app-lib__inner { height: 100%; border: 0; border-radius: 0; }
+.app-lib__files { overflow: hidden; }
+.app-lib__preview { overflow: hidden; }
+.app-files { height: 100%; border: 0; border-radius: 0; box-shadow: none; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.app-files__body { max-height: none; min-height: 0; }
+.app-lib__actions { flex-wrap: wrap; }
+.app-lib__tally { margin-left: auto; }
+@media (max-width: 64rem) {
+  .app-lib__inner { grid-template-columns: minmax(0, 1fr); }
+  .app-lib__inner > :not(.app-lib__files) { display: none; }
+}
+@media (max-width: 40rem) {
+  .app-lib { grid-template-columns: minmax(0, 1fr); height: 70vh; }
+  .app-lib > :not(.app-lib__main) { display: none; }
+}
+.app-lib__inner[data-preview="off"] { grid-template-columns: minmax(0, 1fr); }
+.app-lib__inner[data-preview="off"] > :not(.app-lib__files) { display: none; }
