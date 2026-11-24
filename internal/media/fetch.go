@@ -49,12 +49,42 @@ func newRateLimiter(bytesPerSec float64) *rateLimiter {
 	}
 }
 
+// global is the server-wide cap shared by every job (SetBandwidthLimit);
+// its rate changes live, and 0 turns it off.
+var global = &rateLimiter{last: time.Now()}
+
+// SetBandwidthLimit caps the bytes every download together reads, in KiB/s;
+// 0 removes the cap. It applies at once, to running downloads too.
+func SetBandwidthLimit(kibps int) {
+	global.mu.Lock()
+	defer global.mu.Unlock()
+	rate := float64(max(kibps, 0)) * 1024
+	if rate == global.rate {
+		return
+	}
+	global.rate = rate
+	global.burst = math.Max(rate/4, 64*1024)
+	global.tokens = math.Min(global.tokens, global.burst)
+	global.last = time.Now()
+}
+
+// BandwidthLimit is the live cap in KiB/s (0 = none).
+func BandwidthLimit() int {
+	global.mu.Lock()
+	defer global.mu.Unlock()
+	return int(global.rate / 1024)
+}
+
 func (r *rateLimiter) wait(ctx context.Context, n int) error {
 	if r == nil || n <= 0 {
 		return nil
 	}
 	for {
 		r.mu.Lock()
+		if r.rate <= 0 { // the global cap can be lifted while a reader waits
+			r.mu.Unlock()
+			return nil
+		}
 		now := time.Now()
 		r.tokens = math.Min(r.burst, r.tokens+now.Sub(r.last).Seconds()*r.rate)
 		r.last = now
@@ -64,12 +94,11 @@ func (r *rateLimiter) wait(ctx context.Context, n int) error {
 			return nil
 		}
 		deficit := float64(n) - r.tokens
+		delay := time.Duration(deficit / r.rate * float64(time.Second))
 		r.mu.Unlock()
 
-		delay := time.Duration(deficit / r.rate * float64(time.Second))
-		if delay < time.Millisecond {
-			delay = time.Millisecond
-		}
+		// Short naps, so a changed (or lifted) cap applies to waiting readers.
+		delay = min(max(delay, time.Millisecond), 250*time.Millisecond)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -438,6 +467,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 			if werr := c.f.limiter.wait(c.ctx, n); werr != nil {
 				return n, werr
 			}
+		}
+		if werr := global.wait(c.ctx, n); werr != nil {
+			return n, werr
 		}
 		if c.f.onBytes != nil {
 			c.f.onBytes(n)
