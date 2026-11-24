@@ -79,7 +79,7 @@ kit's own motion already honours it.
 }
 /* The filter form wraps the kit toolbar, so the kit's ".pb-tablewrap > .pb-toolbar" padding does not reach it: the form carries it. */
 .app-filter { margin: 0; padding: var(--space-3) var(--space-4); border-bottom: var(--stroke-1) solid var(--line); }
-.app-filter > .pb-toolbar { padding: 0; }
+.app-filter > .app-toolbar-wrap { padding: 0; }
 .app-toolbar-wrap { flex-wrap: wrap; }
 .app-hidden-toggle { flex: none; align-items: center; gap: var(--space-2); margin-left: var(--space-2); }
 .app-tile { min-height: 0; padding-bottom: var(--space-4); }
