@@ -1,0 +1,32 @@
+# Tests and lint on every push and pull request. The Makefile runs every tool
+# in a pinned container, so CI and a local checkout use the same toolchain.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          # The Makefile's CACHE: Go build and module caches, golangci-lint's cache.
+          path: ~/.cache/hydra
+          key: go-${{ hashFiles('go.sum', 'docker/dev.Dockerfile') }}
+          restore-keys: go-
+      - name: make test lint
+        run: make test lint

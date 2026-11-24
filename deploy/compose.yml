@@ -1,0 +1,83 @@
+# hls-hydra behind Caddy. Settings come from .env (copy .env.example). Walkthrough: README.md.
+# Only Caddy publishes ports. Start with: docker compose up -d
+# With the headless-Chrome sidecar: docker compose --profile browser up -d (and set HYDRA_BROWSER_URL, see .env.example).
+name: hydra
+
+services:
+  hydra:
+    image: ghcr.io/battleroid/hls-hydra:${HYDRA_TAG:-latest}
+    restart: unless-stopped
+    user: "${PUID:-10001}:${PGID:-10001}"
+    env_file: .env
+    environment:
+      HYDRA_PUBLIC_URL: ${HYDRA_PUBLIC_URL:-https://${HYDRA_DOMAIN:?set HYDRA_DOMAIN in .env}}
+      HYDRA_LIBRARY: /downloads
+      HYDRA_DATA: /data
+      HYDRA_CONFIG: /config
+    volumes:
+      - ${HYDRA_DOWNLOADS:-./downloads}:/downloads # the library: finished downloads land here
+      - hydra-data:/data                           # database and in-progress files
+      - ./config:/config                           # rules.yaml
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "hydra", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # No ports: Caddy reaches :8080 on the network below.
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN:?set HYDRA_DOMAIN in .env}
+      CADDY_TLS: ${CADDY_TLS:-}
+    volumes:
+      - ./caddy:/etc/caddy:ro # a directory, so edits show up on reload
+      - caddy-data:/data      # certificates, ACME account, the internal CA
+      - caddy-config:/config
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      hydra:
+        condition: service_healthy
+
+  # Optional headless Chrome for pages that only reveal their media once scripts run.
+  # Off unless the "browser" profile is enabled. hydra reaches it over the network below;
+  # nothing is published. The fixed address is deliberate: Chrome's DevTools endpoint
+  # rejects a Host header that is a name other than localhost, so hydra dials the IP.
+  chrome:
+    image: chromedp/headless-shell:159.0.8154.13
+    profiles: ["browser"]
+    restart: unless-stopped
+    shm_size: 1g
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      default:
+        ipv4_address: 172.31.251.10
+
+volumes:
+  hydra-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  default:
+    ipam:
+      config:
+        # Pinned so HYDRA_TRUSTED_PROXIES in .env can name it, and chrome can have a fixed
+        # address. Change them together.
+        - subnet: 172.31.251.0/24

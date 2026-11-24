@@ -1,0 +1,43 @@
+# Caddy config for deploy/compose.yml. Reload after editing:
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+{
+	# Address for certificate expiry notices (optional):
+	# email you@example.com
+}
+
+{$HYDRA_DOMAIN} {
+	# CADDY_TLS from .env: empty for Let's Encrypt, "tls internal" for Caddy's own CA.
+	{$CADDY_TLS}
+
+	# Job submissions and settings are small JSON; nothing uploads here.
+	request_body {
+		max_size 1MB
+	}
+
+	# Compress everything except the server-sent-event streams, which must flush
+	# each event as it is written.
+	@compressible not path /api/v1/events /events
+	encode @compressible zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	# The app sets its own Content-Security-Policy.
+	reverse_proxy hydra:8080 {
+		flush_interval -1
+	}
+
+	# Access log without query strings: API clients and the userscript may pass
+	# tokens there. Caddy already drops Authorization and Cookie values.
+	log {
+		output stdout
+		format filter {
+			request>uri regexp "\?.*$" "?REDACTED"
+			resp_headers>Location delete
+		}
+	}
+}
