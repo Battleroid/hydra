@@ -211,7 +211,7 @@ func fetchSegment(ctx context.Context, f *fetcher, keys *keyCache, seg hlsSegmen
 		}
 		return decryptAES128(data, key, iv)
 	case "SAMPLE-AES", "SAMPLE-AES-CTR":
-		return nil, errors.New("SAMPLE-AES encryption is not supported (this stream is DRM protected)")
+		return nil, fmt.Errorf("%w (%s)", ErrDRM, seg.Key.Method)
 	default:
 		return nil, fmt.Errorf("unsupported encryption method %q", seg.Key.Method)
 	}
@@ -251,6 +251,10 @@ func resolveHLSMedia(j *Job, f *fetcher, playlistURL string) (*hlsChoice, error)
 	if !pl.IsMaster || len(pl.Segments) > 0 {
 		return &hlsChoice{pl: pl}, nil
 	}
+	if m := pl.drmMethod(); m != "" {
+		return nil, fmt.Errorf("%w (%s)", ErrDRM, m)
+	}
+
 	best := pickVariant(pl.Variants, j.spec.Quality)
 	audio := pickAudio(pl, best)
 	if best == nil {
@@ -465,6 +469,13 @@ func runHLS(j *Job) (string, error) {
 			return "", fmt.Errorf("audio track: %w", err)
 		}
 		audioPl = ch.pl
+	}
+	for _, pl := range []*hlsPlaylist{videoPl, audioPl} {
+		if pl != nil {
+			if m := pl.drmMethod(); m != "" {
+				return "", fmt.Errorf("%w (%s)", ErrDRM, m)
+			}
+		}
 	}
 
 	outPath, err := j.resolveOutput()

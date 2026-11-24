@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -368,5 +369,16 @@ func TestAES128ExplicitAndSequenceIV(t *testing.T) {
 	}
 	if n := keyHits.Load(); n != 1 {
 		t.Errorf("key fetched %d times, want 1 (cached)", n)
+	}
+}
+
+func TestSampleAESSegmentIsErrDRM(t *testing.T) {
+	seg := hlsSegment{URL: "http://127.0.0.1:1/x", Key: &hlsKey{Method: "SAMPLE-AES"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("x")) }))
+	defer srv.Close()
+	seg.URL = srv.URL
+	_, err := fetchSegment(testJob(t, Spec{}).ctx, testFetcher(t, 0), newKeyCache(), seg)
+	if !errors.Is(err, ErrDRM) {
+		t.Fatalf("err = %v, want ErrDRM", err)
 	}
 }

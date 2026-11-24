@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -150,6 +151,35 @@ func TestDASHSegmentListAndBase(t *testing.T) {
 	a := trackFor(t, doc, base, "", "audio", qualityPrefs{})
 	if got := segURLs(a); len(got) != 1 || got[0] != "https://audio.example/a/track.m4a" || a.Init != nil {
 		t.Fatalf("segment base %v init %+v", got, a.Init)
+	}
+}
+
+func TestDASHContentProtectionIsDRM(t *testing.T) {
+	setLevel := `<MPD mediaPresentationDuration="PT4S"><Period>
+  <AdaptationSet mimeType="video/mp4">
+    <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
+    <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
+    <SegmentTemplate duration="2" media="v$Number$.m4s"/>
+    <Representation id="v" bandwidth="1" width="640" height="360"/>
+  </AdaptationSet>
+</Period></MPD>`
+	repLevel := strings.Replace(strings.Replace(setLevel, `<ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
+    <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>`, "", 1),
+		`<Representation id="v" bandwidth="1" width="640" height="360"/>`,
+		`<Representation id="v" bandwidth="1" width="640" height="360"><ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/></Representation>`, 1)
+
+	for name, body := range map[string]string{"set": setLevel, "representation": repLevel} {
+		t.Run(name, func(t *testing.T) {
+			doc := mustMPD(t, body)
+			p, d, _ := pickPeriod(doc, "")
+			if _, err := findRepresentation(doc, "http://h/m.mpd", p, d, "", "video", qualityPrefs{}); !errors.Is(err, ErrDRM) {
+				t.Fatalf("err = %v, want ErrDRM", err)
+			}
+			m, err := InspectDASH([]byte(body), "http://h/m.mpd")
+			if err != nil || !m.DRM {
+				t.Fatalf("InspectDASH drm=%v err=%v", m != nil && m.DRM, err)
+			}
+		})
 	}
 }
 

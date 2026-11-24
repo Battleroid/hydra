@@ -469,7 +469,7 @@ func findRepresentation(doc *mpdDoc, base string, period *mpdPeriod, periodDurat
 		v   Variant
 	}
 	var cands []cand
-	found := false
+	found, drm := false, false
 	for _, set := range period.AdaptationSets {
 		for _, rep := range set.Representations {
 			if dashKind(set, rep) != wantKind {
@@ -479,10 +479,17 @@ func findRepresentation(doc *mpdDoc, base string, period *mpdPeriod, periodDurat
 			if repID != "" && rep.ID != repID {
 				continue
 			}
+			if protected(set, rep) {
+				drm = true
+				continue
+			}
 			cands = append(cands, cand{set, rep, dashRepVariant(set, rep)})
 		}
 	}
 	if len(cands) == 0 {
+		if drm {
+			return nil, fmt.Errorf("%w (DASH ContentProtection on the %s track)", ErrDRM, wantKind)
+		}
 		if found && repID != "" {
 			return nil, fmt.Errorf("representation %q is no longer in the manifest", repID)
 		}
@@ -561,6 +568,11 @@ func runDASH(j *Job) (string, error) {
 	// audio-only manifest); an explicit selection that cannot be found is not.
 	videoTrack, verr := findRepresentation(doc, final, period, periodDur, j.spec.RepID, "video", q)
 	audioTrack, aerr := findRepresentation(doc, final, period, periodDur, j.spec.AudioRep, "audio", q)
+	for _, e := range []error{verr, aerr} {
+		if errors.Is(e, ErrDRM) {
+			return "", e
+		}
+	}
 	switch {
 	case verr != nil && (j.spec.RepID != "" || aerr != nil):
 		return "", verr

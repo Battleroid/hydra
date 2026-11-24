@@ -39,6 +39,31 @@ func TestRunReturnsHTTPErrorAndCleansUp(t *testing.T) {
 	}
 }
 
+func TestRunDRMRefusedBeforeClaim(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/fp.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:1,\ns0.ts\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/wv.mpd", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `<MPD mediaPresentationDuration="PT2S"><Period><AdaptationSet mimeType="video/mp4">
+<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
+<SegmentTemplate duration="1" media="v$Number$.m4s"/><Representation id="v" bandwidth="1" width="2" height="2"/></AdaptationSet></Period></MPD>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for kind, path := range map[string]string{core.KindHLS: "/fp.m3u8", core.KindDASH: "/wv.mpd"} {
+		dir := t.TempDir()
+		_, err := NewJob("d", Spec{Kind: kind, URL: srv.URL + path, OutputDir: dir, Filename: "x", Ext: "mp4"}, nil).Run(context.Background())
+		if !errors.Is(err, ErrDRM) {
+			t.Fatalf("%s: err = %v, want ErrDRM", kind, err)
+		}
+		if left := listDir(t, dir); len(left) != 0 {
+			t.Fatalf("%s: left behind %v", kind, left)
+		}
+	}
+}
+
 func TestRunSkipExisting(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\ns0.ts\n#EXT-X-ENDLIST\n")
