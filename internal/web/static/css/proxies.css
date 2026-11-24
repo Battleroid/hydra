@@ -1,0 +1,4 @@
+/* The Proxies page (templates/proxies/index.html). Sort headers are links
+ * there, so the order lives in the URL and works without script. */
+.app-proxies a.pb-th-sort { text-decoration: none; }
+.app-proxies .app-err { max-width: 28rem; }
