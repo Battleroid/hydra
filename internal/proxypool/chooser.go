@@ -200,6 +200,8 @@ func (c *Chooser) reporter(s *slot, start time.Time) func(bool, int64, int) {
 			switch {
 			case ok:
 				s.streak = 0
+			case status == StatusTampered:
+				c.banLocked(s)
 			case status != StatusCanceled && proxyFault(status):
 				c.strikeLocked(s)
 			}
@@ -223,12 +225,30 @@ func (c *Chooser) Penalize(proxyURL string, status int) {
 	if s == nil {
 		return
 	}
-	s.l.ReportErr(false, 0, 0, status, fmt.Sprintf("refused a piece (HTTP %d) that another proxy fetched", status))
+	msg := fmt.Sprintf("refused a piece (HTTP %d) that another proxy fetched", status)
+	if status == StatusTampered {
+		msg = "certificate check failed on a host that verified through other routes"
+	}
+	s.l.ReportErr(false, 0, 0, status, msg)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.strikeLocked(s)
+	if status == StatusTampered {
+		c.banLocked(s)
+	} else {
+		c.strikeLocked(s)
+	}
 	c.releaseRetiredLocked(s)
 	c.signal()
+}
+
+// banLocked drops a proxy that intercepts TLS from the job at once; the pool
+// has already marked it dead. Logged once per job and proxy.
+func (c *Chooser) banLocked(s *slot) {
+	if s.retired {
+		return
+	}
+	s.retired = true
+	c.logf("warn", "proxy pool: "+s.l.Addr()+" intercepts TLS (certificate check failed); banned from the pool")
 }
 
 func (c *Chooser) strikeLocked(s *slot) {

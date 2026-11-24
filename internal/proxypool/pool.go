@@ -131,6 +131,7 @@ type proxy struct {
 	totalFail   int64
 	consec      int
 	dlFail      bool // the current streak includes download failures
+	tampered    bool // banned for intercepting TLS
 	bps         float64
 	lastErr     string
 	decayAt     time.Time
@@ -247,6 +248,7 @@ func fromRow(r store.ProxyRow) *proxy {
 		totalOK: r.TotalOK, totalFail: r.TotalFail, consec: r.Consec, bps: r.BPS, lastErr: r.LastError,
 		decayAt: r.DecayAt, lastChecked: r.LastChecked, lastOK: r.LastOK, cooldown: r.CooldownUntil, deadSince: r.DeadSince,
 	}
+	px.tampered = strings.HasPrefix(px.lastErr, tamperedErr)
 	if px.id == "" {
 		px.id = px.ID()
 	}
@@ -465,6 +467,9 @@ func (l *Lease) Report(ok bool, bytes int64, dur time.Duration, status int) {
 
 // ReportErr is Report with a message for the proxy's last error.
 func (l *Lease) ReportErr(ok bool, bytes int64, dur time.Duration, status int, msg string) {
+	if msg == "" && status == StatusTampered {
+		msg = "certificate check failed through the proxy"
+	}
 	if msg == "" && !ok {
 		msg = fmt.Sprintf("download failed (HTTP %d)", status)
 		if status == 0 {

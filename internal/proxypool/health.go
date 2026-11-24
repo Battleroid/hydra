@@ -30,6 +30,8 @@ func (p *Pool) due(px *proxy, now time.Time) bool {
 		return false
 	case px.force:
 		return true
+	case px.tampered:
+		return false // banned: an interceptor passes any check it chooses to
 	case px.leases > 0:
 		return false // its downloads report fresher news than a check would
 	case px.state == "":

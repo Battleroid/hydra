@@ -3,6 +3,7 @@ package proxypool
 import (
 	"math"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -49,10 +50,20 @@ const (
 // PieceCanceled): no verdict.
 const StatusCanceled = -1
 
+// StatusTampered is the report status of a try whose TLS certificate failed
+// through the proxy on a host that verified elsewhere (media's
+// PieceTampered): the proxy intercepts TLS. It is marked dead at once and
+// left out of scheduled checks; only a manual re-check can clear it.
+const StatusTampered = -2
+
+// tamperedErr starts the last error of a banned proxy (and marks it so
+// after a restart).
+const tamperedErr = "TLS interception"
+
 // proxyFault says whether a failed request's status is the proxy's doing.
 func proxyFault(status int) bool {
 	switch {
-	case status == 0, status == http.StatusForbidden, status == http.StatusProxyAuthRequired,
+	case status == 0, status == StatusTampered, status == http.StatusForbidden, status == http.StatusProxyAuthRequired,
 		status == http.StatusTooManyRequests, status == http.StatusRequestTimeout:
 		return true
 	case status >= 500:
@@ -115,6 +126,10 @@ func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Du
 	if ok {
 		p.succ++
 		p.totalOK++
+		p.tampered = false
+		if strings.HasPrefix(p.lastErr, tamperedErr) {
+			p.lastErr = "was banned for TLS interception; cleared by a manual check"
+		}
 		keep := check && p.dlFail
 		if !keep {
 			p.consec, p.dlFail = 0, false
@@ -137,6 +152,20 @@ func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Du
 				p.bps = p.bps*(1-speedSmoothing) + bps*speedSmoothing
 			}
 		}
+		return
+	}
+	if status == StatusTampered {
+		p.fail++
+		p.totalFail++
+		p.consec = max(p.consec+1, deadAfter)
+		p.dlFail = true
+		p.tampered = true
+		p.lastErr = truncate(tamperedErr+": "+msg, 300)
+		if p.state != StateDead || p.deadSince.IsZero() {
+			p.deadSince = now
+		}
+		p.state = StateDead
+		p.cooldown = now.Add(deadRecheck)
 		return
 	}
 	wasDead := p.state == StateDead
