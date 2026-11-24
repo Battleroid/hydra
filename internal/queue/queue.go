@@ -34,7 +34,10 @@ type Route struct {
 	Proxy string
 	// Pool is the proxy-pool mode with the global default applied:
 	// "" or PoolOff, PoolSingle, PoolSpread.
-	Pool      string
+	Pool string
+	// Direct is whether the pool job may use the job's own route (direct,
+	// or the rule's proxy): DirectNever (or ""), DirectFallback, DirectMix.
+	Direct    string
 	Overwrite string
 	Quality   *core.Quality
 	// Render produces the destination path relative to the library root,
@@ -66,12 +69,26 @@ type DownloadInput struct {
 	Pool      PoolSession // the attempt's pool session, nil when off
 }
 
-// Proxy pool modes (router.Pool*).
+// Proxy pool modes (router.Pool*). PoolDirect is the queue's own: a session
+// with no proxies whose pieces go over the job's own route, so a download
+// that falls back from the pool keeps the finished parts it recorded.
 const (
 	PoolOff    = "off"
 	PoolSingle = "single"
 	PoolSpread = "spread"
+	PoolDirect = "direct"
 )
+
+// Direct-connection modes (router.Direct*).
+const (
+	DirectNever    = "never"
+	DirectFallback = "fallback"
+	DirectMix      = "mix"
+)
+
+// ErrPoolOff is returned (wrapped, with the reason) by a PoolOpener whose
+// pool is switched off: the job goes direct, ignoring its pool: rule.
+var ErrPoolOff = errors.New("the proxy pool is off")
 
 // PoolSession is one attempt's hold on the proxy pool. The queue opens it
 // before resolving and closes it when the attempt ends, however it ends
@@ -87,8 +104,11 @@ type PoolSession interface {
 	Close(err error)
 }
 
-// PoolOpener opens a session for a job attempt in mode single or spread.
-type PoolOpener func(ctx context.Context, jobID, host, mode string, logf func(level, msg string)) (PoolSession, error)
+// PoolOpener opens a session for a job attempt in mode single, spread or
+// direct; direct is the route's direct-connection mode. An opener may answer
+// a pool mode with a direct session (fallback, nothing to lease), or with
+// ErrPoolOff.
+type PoolOpener func(ctx context.Context, jobID, host, mode, direct string, logf func(level, msg string)) (PoolSession, error)
 
 // DownloadResult is a finished download.
 type DownloadResult struct {
@@ -132,6 +152,10 @@ type Options struct {
 	// IsIPBound reports a spread download refused because the media link is
 	// tied to the address that resolved it; the attempt falls back to single.
 	IsIPBound func(error) bool
+	// IsProxyFailure reports a single-mode failure that the pool proxy
+	// explains (it died, or nothing could replace it). With a direct mode
+	// other than never the attempt re-resolves direct and resumes.
+	IsProxyFailure func(error) bool
 
 	Concurrency int             // global workers, default 3
 	PerHost     int             // per page host, default 2
@@ -205,6 +229,9 @@ func New(o Options) *Manager {
 	}
 	if o.IsIPBound == nil {
 		o.IsIPBound = func(error) bool { return false }
+	}
+	if o.IsProxyFailure == nil {
+		o.IsProxyFailure = func(error) bool { return false }
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
@@ -512,17 +539,40 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 		return DownloadResult{}, err
 	}
 
-	reresolved, fellBack := false, false
+	direct := route.Direct
+	if direct == "" {
+		direct = DirectNever
+	}
+	reresolved, fellBack, wentDirect := false, false, false
+	// goDirect leaves the pool for the job's own route (single mode with a
+	// failed proxy): a direct session keeps the recorded parts resumable.
+	goDirect := func(why error) {
+		m.logf(j.ID, "warn", "proxy pool (single): the proxy failed (%s) and direct is %s: resolving the page again directly and resuming", scrub(why.Error()), direct)
+		sess.Close(why)
+		sess, mode, wentDirect = nil, PoolDirect, true
+		if s, err := m.o.Pool(ctx, j.ID, j.Host, PoolDirect, direct, logf); err == nil {
+			sess = s
+		} else {
+			mode = "" // still direct, only without resuming recorded parts
+		}
+	}
 	for {
 		if mode != "" && sess == nil {
 			if m.o.Pool == nil {
-				return fail(fmt.Errorf("%w: rule %s asks for the proxy pool (%s), but this server has none", core.ErrInvalid, route.Rule, mode))
+				m.logf(j.ID, "info", "proxy pool: this server runs without one (HYDRA_POOL=off); rule %s asks for %s, going direct", route.Rule, mode)
+				mode = ""
+			} else {
+				s, err := m.o.Pool(ctx, j.ID, j.Host, mode, direct, logf)
+				switch {
+				case errors.Is(err, ErrPoolOff):
+					m.logf(j.ID, "info", "proxy pool: %s; rule %s asks for %s, going direct", err.Error(), route.Rule, mode)
+					mode = ""
+				case err != nil:
+					return fail(fmt.Errorf("proxy pool: %w", err))
+				default:
+					sess = s
+				}
 			}
-			s, err := m.o.Pool(ctx, j.ID, j.Host, mode, logf)
-			if err != nil {
-				return fail(fmt.Errorf("proxy pool: %w", err))
-			}
-			sess = s
 		}
 		proxy := route.Proxy
 		if sess != nil && sess.Proxy() != "" {
@@ -532,6 +582,10 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 		m.setStatus(j, core.StatusResolving, "resolving")
 		m.logf(j.ID, "info", "resolving %s (rule %s)", j.Request.PageURL, route.Rule)
 		res, err := m.o.Resolve(ctx, j.Request, proxy, quality, logf)
+		if err != nil && ctx.Err() == nil && mode == PoolSingle && direct != DirectNever && !wentDirect && m.o.IsProxyFailure(err) {
+			goDirect(err)
+			continue
+		}
 		if err != nil {
 			if res != nil {
 				// Keep what was considered so the job page can show why
@@ -583,6 +637,10 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 			m.markIPBound(j.Host)
 			sess.Close(err)
 			sess, mode, fellBack = nil, PoolSingle, true
+			continue
+		}
+		if ctx.Err() == nil && mode == PoolSingle && direct != DirectNever && !wentDirect && m.o.IsProxyFailure(err) {
+			goDirect(err)
 			continue
 		}
 		if !reresolved && ctx.Err() == nil && m.o.IsExpired(err) {
