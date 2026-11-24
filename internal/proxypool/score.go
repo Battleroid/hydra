@@ -3,7 +3,6 @@ package proxypool
 import (
 	"math"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -123,13 +122,19 @@ func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Du
 	}
 	p.decay(now)
 	p.dirty = true
+	if ok && p.tampered {
+		// Only a check asked for by name lifts a ban. A piece that was
+		// already in flight when the ban landed, or a scheduled check, must
+		// not: an interceptor passes whatever it chooses to.
+		if !check || !p.unban {
+			return
+		}
+		p.tampered = false
+		p.lastErr = "was banned for TLS interception; cleared by a manual check"
+	}
 	if ok {
 		p.succ++
 		p.totalOK++
-		p.tampered = false
-		if strings.HasPrefix(p.lastErr, tamperedErr) {
-			p.lastErr = "was banned for TLS interception; cleared by a manual check"
-		}
 		keep := check && p.dlFail
 		if !keep {
 			p.consec, p.dlFail = 0, false

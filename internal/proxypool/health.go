@@ -28,10 +28,10 @@ func (p *Pool) due(px *proxy, now time.Time) bool {
 	switch {
 	case px.checking || px.disabled:
 		return false
+	case px.tampered && !px.unban:
+		return false // banned: an interceptor passes any check it chooses to
 	case px.force:
 		return true
-	case px.tampered:
-		return false // banned: an interceptor passes any check it chooses to
 	case px.leases > 0:
 		return false // its downloads report fresher news than a check would
 	case px.state == "":
@@ -103,6 +103,7 @@ func (p *Pool) runCheck(ctx context.Context, px *proxy) {
 		}
 		px.record(now, true, 0, 0, latency, 0, "", true)
 	}
+	px.unban = false
 	p.signal()
 }
 

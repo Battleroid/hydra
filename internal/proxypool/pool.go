@@ -143,6 +143,7 @@ type proxy struct {
 	leases   int  // jobs holding it (0 or 1: leases are exclusive)
 	checking bool // a health check is running
 	force    bool // check at the next tick
+	unban    bool // the queued check was asked for this proxy by name: it may lift a TLS ban
 	dirty    bool // stats changed since the last flush
 }
 
@@ -791,7 +792,7 @@ func (p *Pool) Check(ids []string) error {
 	defer p.mu.Unlock()
 	if len(ids) == 0 {
 		for _, px := range p.proxies {
-			if !px.disabled {
+			if !px.disabled && !px.tampered { // "check all" never lifts a ban
 				px.force = true
 			}
 		}
@@ -803,7 +804,9 @@ func (p *Pool) Check(ids []string) error {
 		}
 	}
 	for _, id := range ids {
-		p.proxies[id].force = true
+		px := p.proxies[id]
+		px.force = true
+		px.unban = px.tampered
 	}
 	return nil
 }

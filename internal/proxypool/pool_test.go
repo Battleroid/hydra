@@ -680,3 +680,49 @@ func TestTamperedProxyIsBannedAtOnce(t *testing.T) {
 		t.Fatal("a manual re-check should still run")
 	}
 }
+
+// Found live: a ban was lifted by a piece that was already in flight through
+// the proxy when the ban landed, and "check all" re-checked banned proxies,
+// whose passing checks unbanned them. Only a check asked for by name may.
+func TestTLSBanSurvivesLateSuccessesAndCheckAll(t *testing.T) {
+	p := healthyPool(t, 2, Options{PerProxy: 2})
+	ls, _ := p.Lease(context.Background(), 1, "")
+	c := p.NewChooser(ls, "", ChooserOptions{})
+	_, late, _ := c.Pick(context.Background(), 1, 0)
+	_, tamper, _ := c.Pick(context.Background(), 2, 0)
+	tamper(false, 0, StatusTampered)
+	late(true, 8<<20, 206) // the other piece finishes after the ban
+	c.Close()
+
+	p.mu.Lock()
+	px := p.proxies[ls[0].px.id]
+	if !px.tampered || px.state != StateDead {
+		p.mu.Unlock()
+		t.Fatalf("late success lifted the ban: %s tampered=%v", px.state, px.tampered)
+	}
+	px.record(time.Now(), true, 0, 0, time.Millisecond, 0, "", true) // a scheduled check passing
+	if !px.tampered {
+		p.mu.Unlock()
+		t.Fatal("a scheduled check lifted the ban")
+	}
+	p.mu.Unlock()
+
+	_ = p.Check(nil) // check all
+	p.mu.Lock()
+	if px.force || p.due(px, time.Now()) {
+		p.mu.Unlock()
+		t.Fatal("check all queued a banned proxy")
+	}
+	p.mu.Unlock()
+
+	_ = p.Check([]string{px.id}) // by name
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.due(px, time.Now()) {
+		t.Fatal("a re-check by name should run")
+	}
+	px.record(time.Now(), true, 0, 0, time.Millisecond, 0, "", true)
+	if px.tampered {
+		t.Fatal("a passing re-check by name should lift the ban")
+	}
+}
