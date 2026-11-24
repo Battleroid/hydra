@@ -43,7 +43,7 @@ type Route struct {
 type Router func(pageURL *url.URL, title string, vars map[string]string) (*Route, error)
 
 // Resolver extracts one downloadable thing from a request.
-type Resolver func(ctx context.Context, req core.Request, proxy string, q core.Quality) (*core.Resolved, error)
+type Resolver func(ctx context.Context, req core.Request, proxy string, q core.Quality, logf func(level, msg string)) (*core.Resolved, error)
 
 // Sink receives a running download's progress and log lines.
 type Sink interface {
@@ -406,8 +406,16 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 	for reresolve := 0; ; reresolve++ {
 		m.setStatus(j, core.StatusResolving, "resolving")
 		m.logf(j.ID, "info", "resolving %s (rule %s)", j.Request.PageURL, route.Rule)
-		res, err := m.o.Resolve(ctx, j.Request, route.Proxy, quality)
+		res, err := m.o.Resolve(ctx, j.Request, route.Proxy, quality, func(level, msg string) { m.logf(j.ID, level, "%s", msg) })
 		if err != nil {
+			if res != nil {
+				// Keep what was considered so the job page can show why
+				// nothing was picked.
+				j.Resolved = res
+				if j.Title == "" {
+					j.Title = res.Title
+				}
+			}
 			err = fmt.Errorf("extract: %w", err)
 			finish(err)
 			return DownloadResult{}, err

@@ -49,7 +49,7 @@ func newHarness(t *testing.T, mut func(*Options)) *harness {
 				return u.Hostname() + "/" + extra["job"] + "." + extra["ext"], nil
 			}}, nil
 		},
-		Resolve: func(ctx context.Context, req core.Request, proxy string, q core.Quality) (*core.Resolved, error) {
+		Resolve: func(ctx context.Context, req core.Request, proxy string, q core.Quality, _ func(string, string)) (*core.Resolved, error) {
 			h.resolves.Add(1)
 			return &core.Resolved{Kind: core.KindDirect, URL: "https://cdn.test/x.webm?sig=1", Ext: "webm", Height: 720, Resolver: "fake"}, nil
 		},
