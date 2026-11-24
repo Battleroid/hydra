@@ -5,9 +5,13 @@
 //
 // Live updates (events.js), by event:
 //   progress  the bar, speed and ETA of that job's row are updated in place
-//   job       the row is re-fetched (/jobs/{id}/row) and swapped; a job that is
-//             not on the page, or any change under a status filter, schedules a
-//             refresh of the table so the filter and the paging still hold
+//   job       the row is re-fetched (/jobs/{id}/row) and swapped, but only when
+//             the sort and the filter cannot be affected (queue_live.js decides:
+//             sorted by added or host, filtered by host or added only). A job
+//             that is not on the page, or any change that could move a row or
+//             take it out of the filter (status, size, kind, rule, words; a sort
+//             by status, size, title, destination), schedules a refresh of the
+//             table so the order, the filter and the paging still hold
 //   removed   the row goes
 //   resync    the table and the tiles reload
 // The tiles refetch (debounced) on any job event.
@@ -16,6 +20,7 @@ import { pbToast } from "../vendor/patchbay/patchbay.mjs";
 import { init } from "./kit.js";
 import { connect, paintProgress } from "./events.js";
 import { post, ask, swapRow } from "./actions.js";
+import { mustRefresh } from "./queue_live.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -45,7 +50,9 @@ function tokenText(t) {
 document.addEventListener("change", (e) => {
   if (!(e.target instanceof Element) || !e.target.matches("[data-qf]") || !Array.isArray(e.detail)) return;
   const hidden = $("[data-qf-value]", form());
-  const q = e.detail.filter((t) => !t.invalid).map(tokenText).join(" ");
+  // Tokens the box flags (a kind that is not one, say) go to the server too: it
+  // applies the rest of the query and says what it could not read.
+  const q = e.detail.map(tokenText).join(" ");
   if (hidden.value === q) return;
   hidden.value = q;
   form().requestSubmit();
@@ -136,10 +143,20 @@ function debounce(fn, ms) {
 const scheduleTable = debounce(refreshTable, 500);
 const scheduleStats = debounce(refreshStats, 1500);
 
+// Sorting replaces the table, header buttons and all: put the focus back on the
+// control that was used, so the keyboard does not start over from the top.
+let refocus = null;
+document.addEventListener("htmx:beforeRequest", (e) => {
+  const el = e.detail?.elt;
+  if (!(el instanceof Element) || !el.matches("[data-sort]")) return;
+  refocus = el.classList.contains("pb-th-sort") ? `.pb-th-sort[data-sort="${el.dataset.sort}"]` : '[popovertarget="sort-menu"]';
+});
 document.addEventListener("htmx:afterSettle", (e) => {
   if (e.target?.id === "jobs-results" || e.detail?.target?.id === "jobs-results") {
     init(results());
     syncBulk();
+    if (refocus) $(refocus, results())?.focus();
+    refocus = null;
   }
 });
 // The form's own submit (a new filter) swaps the table; selection does not survive that.
@@ -149,12 +166,9 @@ document.addEventListener("htmx:afterSwap", (e) => {
 
 // ---- live ----
 
-const statusFiltered = () => /(^|\s)-?status:/i.test(new URLSearchParams(location.search).get("q") ?? "");
-
 async function updateRow(id) {
   const row = rowFor(id);
-  if (!row) return scheduleTable();
-  if (statusFiltered()) return scheduleTable();
+  if (mustRefresh(location.search, !!row)) return scheduleTable();
   try {
     const res = await fetch(`/jobs/${encodeURIComponent(id)}/row${showingHidden() ? "?hidden=1" : ""}`, { credentials: "same-origin", headers: { "HX-Request": "true" } });
     if (!res.ok) return scheduleTable();
