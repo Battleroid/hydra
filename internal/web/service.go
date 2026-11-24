@@ -1,0 +1,157 @@
+package web
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
+)
+
+// The web layer talks to the rest of the app only through these interfaces,
+// so it can be built and tested against fakes. cmd/hydra wires the real ones
+// (queue.Manager, router-backed rules, library.FS).
+
+// JobFilter narrows a job listing. Zero values mean "any".
+type JobFilter struct {
+	Status     []core.Status
+	Host       string // exact host match
+	Query      string // free text over title, page URL, dest path
+	ShowHidden bool
+	Limit      int // default 50
+	Offset     int
+}
+
+// Jobs is the queue.
+type Jobs interface {
+	Submit(ctx context.Context, req core.Request) (*core.Job, error)
+	List(ctx context.Context, f JobFilter) (jobs []core.Job, total int, err error)
+	Get(ctx context.Context, id string) (*core.Job, error) // ErrNotFound
+	Attempts(ctx context.Context, id string) ([]core.Attempt, error)
+	Logs(ctx context.Context, id string, limit int) ([]core.LogLine, error)
+
+	Retry(ctx context.Context, id string) error
+	Pause(ctx context.Context, id string) error
+	Resume(ctx context.Context, id string) error
+	Cancel(ctx context.Context, id string) error
+	SetHidden(ctx context.Context, id string, hidden bool) error
+	// Delete removes the job; removeFile also deletes its output.
+	Delete(ctx context.Context, id string, removeFile bool) error
+
+	// Subscribe streams events until cancel is called. The channel is
+	// buffered; a slow subscriber gets a {Type:"resync"} event and should
+	// reload instead of trusting deltas.
+	Subscribe() (events <-chan core.Event, cancel func())
+
+	// Stats for the dashboard tiles.
+	Stats(ctx context.Context) (Stats, error)
+}
+
+// Stats summarises the queue.
+type Stats struct {
+	Queued, Active, Done, Failed int
+	BytesToday                   int64
+	SpeedBps                     float64 // sum over active jobs
+}
+
+// RulePreview is the dry-run result for a URL against the rule set.
+type RulePreview struct {
+	Rule     string            `json:"rule"`
+	Captures map[string]string `json:"captures"`
+	Vars     map[string]string `json:"vars"`
+	Path     string            `json:"path"` // relative to the library root
+	Proxy    string            `json:"proxy,omitempty"`
+	Error    string            `json:"error,omitempty"`
+}
+
+// Rules is the download router's rule file.
+type Rules interface {
+	Text() (string, error)
+	// Save validates and atomically replaces the rule file. A validation
+	// error is returned with line context and nothing is written.
+	Save(text string) error
+	// Test renders the destination for a URL. text, when non-empty, is an
+	// unsaved rule file to test instead of the live one (editor preview).
+	// vars are sample values for ext, height, etc.
+	Test(text, pageURL, title string, vars map[string]string) RulePreview
+}
+
+// Entry is one file or directory in the library.
+type Entry struct {
+	Name    string    `json:"name"`
+	Path    string    `json:"path"` // relative to the root, slash-separated
+	Dir     bool      `json:"dir"`
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"modTime"`
+}
+
+// Library is the mounted download root. Every path is relative and
+// sandboxed; escaping the root is an error.
+type Library interface {
+	List(rel string) ([]Entry, error)
+	Stat(rel string) (Entry, error)
+	Open(rel string) (io.ReadSeekCloser, Entry, error)
+	// Move renames a file or directory inside the root, creating parent
+	// directories. It refuses to overwrite.
+	Move(from, to string) error
+	Remove(rel string) error
+	Usage() (used, free int64, err error)
+}
+
+// Tokens are API tokens for clients (userscript, extension).
+type Tokens interface {
+	List(ctx context.Context) ([]Token, error)
+	// Create returns the plaintext once; only a hash is stored.
+	Create(ctx context.Context, name string) (plaintext string, t Token, err error)
+	Revoke(ctx context.Context, id string) error
+	// Check returns the token for a presented plaintext, or ErrNotFound.
+	Check(ctx context.Context, plaintext string) (Token, error)
+}
+
+// Token is an API token's public record.
+type Token struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Prefix    string     `json:"prefix"` // first chars, for recognising it
+	CreatedAt time.Time  `json:"createdAt"`
+	LastUsed  *time.Time `json:"lastUsed,omitempty"`
+	FromEnv   bool       `json:"fromEnv,omitempty"` // HYDRA_API_TOKENS; cannot be revoked in the UI
+}
+
+// System reports environment status for the settings page.
+type System interface {
+	Info(ctx context.Context) SystemInfo
+}
+
+// SystemInfo is what the settings page shows about the runtime.
+type SystemInfo struct {
+	Version     string `json:"version"`
+	FFmpeg      string `json:"ffmpeg"`  // version line, or "" if missing
+	YtDlp       string `json:"ytdlp"`   // version, or ""
+	Browser     string `json:"browser"` // sidecar status: "", "connected", or an error
+	Proxy       string `json:"proxy,omitempty"`
+	LibraryRoot string `json:"libraryRoot"`
+	Concurrency int    `json:"concurrency"`
+	PerHost     int    `json:"perHost"`
+	PublicURL   string `json:"publicUrl"` // baked into the served userscript
+}
+
+// Deps bundles everything the web server needs.
+type Deps struct {
+	Jobs    Jobs
+	Rules   Rules
+	Library Library
+	Tokens  Tokens
+	System  System
+
+	// AdminPassword protects the UI. Empty disables the UI login (and the
+	// server refuses to start unless HYDRA_INSECURE_NO_AUTH=1).
+	AdminPassword string
+	// SessionKey signs session and CSRF cookies (32+ random bytes).
+	SessionKey []byte
+	// PublicURL is the external origin, e.g. https://hydra.example.com.
+	PublicURL string
+	// Userscript is the userscript source served at /userscript/hydra.user.js
+	// with {{SERVER_URL}} replaced by PublicURL.
+	Userscript []byte
+}

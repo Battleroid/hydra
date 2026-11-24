@@ -1,0 +1,10 @@
+/bin/
+/.worktrees/
+/.local/
+/deploy/downloads/
+/deploy/config/
+/deploy/.env
+*.db
+*.db-*
+/test/e2e/node_modules/
+/test/e2e/out/
