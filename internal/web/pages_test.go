@@ -63,7 +63,11 @@ func TestQueuePage(t *testing.T) {
 	if err := json.Unmarshal([]byte(m[1]), &schema); err != nil {
 		t.Fatalf("schema is not JSON: %v\n%s", err, m[1])
 	}
-	if len(schema.Keys) != 2 || schema.Keys[0].Key != "status" || len(schema.Keys[0].Values) < 9 || schema.Keys[1].Key != "host" {
+	var keys []string
+	for _, k := range schema.Keys {
+		keys = append(keys, k.Key)
+	}
+	if strings.Join(keys, ",") != "status,host,rule,kind,added,size" || len(schema.Keys[0].Values) < 9 || len(schema.Keys[3].Values) != 3 {
 		t.Errorf("schema: %+v", schema)
 	}
 	// A finished file gets its "open" link, with the path escaped for a URL.

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -79,112 +78,6 @@ func (r jobRow) Percent() float64 { return min(max(r.Progress.Percent, 0), 100) 
 // StatusWord is what the badge says.
 func (r jobRow) StatusWord() string { return string(r.Status) }
 
-// ---- the query box ----
-
-var qfToken = regexp.MustCompile(`^(-?)([A-Za-z][\w.-]*):(.*)$`)
-
-// splitTerms splits a filter string on whitespace, keeping "quoted phrases".
-func splitTerms(s string) []string {
-	var out []string
-	var cur strings.Builder
-	inQ, has := false, false
-	for _, r := range s {
-		switch {
-		case r == '"':
-			inQ = !inQ
-			has = true
-			cur.WriteRune(r)
-		case (r == ' ' || r == '\t' || r == '\n') && !inQ:
-			if has {
-				out = append(out, cur.String())
-				cur.Reset()
-				has = false
-			}
-		default:
-			has = true
-			cur.WriteRune(r)
-		}
-	}
-	if has {
-		out = append(out, cur.String())
-	}
-	return out
-}
-
-func unquote(s string) string { return strings.Trim(s, `"`) }
-
-// noStatus matches no job: the filter excluded everything it included.
-const noStatus core.Status = "none"
-
-// parseQuery turns the box's text ("status:failed host:example.com some words")
-// into a JobFilter. Notes say what could not be honoured.
-func parseQuery(q string, showHidden bool, page int) (JobFilter, []string) {
-	f := JobFilter{ShowHidden: showHidden, Limit: pageSize, Offset: (max(page, 1) - 1) * pageSize}
-	var notes, text []string
-	include := map[core.Status]bool{}
-	exclude := map[core.Status]bool{}
-	for _, term := range splitTerms(q) {
-		m := qfToken.FindStringSubmatch(term)
-		if m == nil {
-			text = append(text, unquote(term))
-			continue
-		}
-		neg, key, val := m[1] == "-", strings.ToLower(m[2]), unquote(m[3])
-		switch key {
-		case "status":
-			for _, w := range strings.Split(val, ",") {
-				ss, ok := expandStatus(strings.TrimSpace(w))
-				if !ok {
-					notes = append(notes, fmt.Sprintf("%q is not a status", w))
-					continue
-				}
-				for _, st := range ss {
-					if neg {
-						exclude[st] = true
-					} else {
-						include[st] = true
-					}
-				}
-			}
-		case "host":
-			switch {
-			case neg:
-				notes = append(notes, "Excluding a host is not supported")
-			case strings.Contains(val, "*"):
-				notes = append(notes, "Host wildcards are not supported; type the full host")
-			default:
-				f.Host = strings.ToLower(val)
-			}
-		default:
-			text = append(text, unquote(term))
-		}
-	}
-	if len(include) > 0 || len(exclude) > 0 {
-		for _, st := range allStatuses {
-			if (len(include) == 0 || include[st]) && !exclude[st] {
-				f.Status = append(f.Status, st)
-			}
-		}
-		if len(f.Status) == 0 {
-			f.Status = []core.Status{noStatus}
-		}
-	}
-	f.Query = strings.Join(text, " ")
-	return f, notes
-}
-
-// queueSchema is the QueryFilter's key list: only what the queue can filter by.
-func queueSchema() map[string]any {
-	vals := []string{"active"}
-	for _, st := range allStatuses {
-		vals = append(vals, string(st))
-	}
-	return map[string]any{"keys": []map[string]any{
-		{"key": "status", "desc": "queued, active, done, failed", "type": "enum", "values": vals},
-		{"key": "host", "desc": "exact host, e.g. example.com", "type": "text"},
-	}}
-}
-
 // ---- data for the queue page ----
 
 type statsData struct {
@@ -206,6 +99,42 @@ type queueData struct {
 	PagerHref                    string
 	Stats                        statsData
 	Filtered                     bool
+	Sort                         string // the sort key in force: always one of sortKeys
+	Desc                         bool
+	NonDefaultSort               bool // the URL carries sort and dir
+	Heads                        map[string]sortHead
+	SortMenu                     []sortHead
+	SortNow                      sortHead // the column the table is ordered by
+}
+
+// sortHead is a sortable column: the header button, and the sort menu's row for it.
+type sortHead struct {
+	Key, Label string
+	Aria       string // aria-sort for the header: ascending, descending or none
+	Href       string // where choosing it goes: this column, flipped if it is the current one
+	Active     bool
+	Desc       bool   // for the active column
+	Arrow      string // "↑" or "↓" for the active column
+}
+
+// queueHref is the queue's URL for a query, the hidden switch and a sort, with
+// no page. sort and dir are left out when they are the default.
+func queueHref(q string, hidden bool, key string, desc bool) string {
+	v := url.Values{}
+	if q != "" {
+		v.Set("q", q)
+	}
+	if hidden {
+		v.Set("hidden", "1")
+	}
+	if key != defaultSort || !desc {
+		v.Set("sort", key)
+		v.Set("dir", map[bool]string{true: sortDesc, false: sortAsc}[desc])
+	}
+	if enc := v.Encode(); enc != "" {
+		return "/?" + enc
+	}
+	return "/"
 }
 
 func (s *Server) statsData(r *http.Request) statsData {
@@ -253,6 +182,29 @@ func (s *Server) queueData(r *http.Request) (queueData, error) {
 	}
 	f, notes := parseQuery(d.Q, d.ShowHidden, d.Page)
 	d.Notes = notes
+	d.Sort, d.Desc = parseSort(q.Get("sort"), q.Get("dir"))
+	f.Sort, f.Desc = d.Sort, d.Desc
+	d.NonDefaultSort = d.Sort != defaultSort || !d.Desc
+	d.Heads = map[string]sortHead{}
+	for _, k := range sortKeys {
+		h := sortHead{Key: k, Label: sortLabels[k], Aria: "none"}
+		nextDesc := defaultDir(k) == sortDesc
+		if k == d.Sort {
+			h.Active, h.Desc, h.Arrow = true, d.Desc, "↑"
+			h.Aria = "ascending"
+			if d.Desc {
+				h.Aria, h.Arrow = "descending", "↓"
+			}
+			nextDesc = !d.Desc
+			d.SortNow = h
+		}
+		h.Href = queueHref(d.Q, d.ShowHidden, k, nextDesc)
+		if k == d.Sort {
+			d.SortNow = h
+		}
+		d.Heads[k] = h
+		d.SortMenu = append(d.SortMenu, h)
+	}
 	var jobs []core.Job
 	total := 0
 	if len(f.Status) != 1 || f.Status[0] != noStatus { // else nothing can match: skip the query
@@ -280,17 +232,11 @@ func (s *Server) queueData(r *http.Request) (queueData, error) {
 		d.To = f.Offset + len(jobs)
 	}
 	d.Filtered = d.Q != "" || d.ShowHidden
-	v := url.Values{}
-	if d.Q != "" {
-		v.Set("q", d.Q)
-	}
-	if d.ShowHidden {
-		v.Set("hidden", "1")
-	}
-	if enc := v.Encode(); enc != "" {
-		d.PagerHref = "/?" + enc + "&page="
+	d.PagerHref = queueHref(d.Q, d.ShowHidden, d.Sort, d.Desc)
+	if strings.Contains(d.PagerHref, "?") {
+		d.PagerHref += "&page="
 	} else {
-		d.PagerHref = "/?page="
+		d.PagerHref += "?page="
 	}
 	return d, nil
 }

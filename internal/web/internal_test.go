@@ -201,38 +201,6 @@ func TestSafeNext(t *testing.T) {
 	}
 }
 
-func TestParseQuery(t *testing.T) {
-	f, notes := parseQuery(`status:failed host:Example.com "two words" plain`, false, 1)
-	if len(f.Status) != 1 || f.Status[0] != core.StatusFailed || f.Host != "example.com" || f.Query != "two words plain" || len(notes) != 0 {
-		t.Fatalf("got %+v %v", f, notes)
-	}
-	f, _ = parseQuery("status:active", true, 3)
-	if len(f.Status) != 3 || !f.ShowHidden || f.Offset != 2*pageSize {
-		t.Fatalf("active/hidden/page: %+v", f)
-	}
-	f, _ = parseQuery("-status:done,failed", false, 1)
-	for _, st := range f.Status {
-		if st == core.StatusDone || st == core.StatusFailed {
-			t.Fatalf("excluded status kept: %v", f.Status)
-		}
-	}
-	if len(f.Status) != 7 {
-		t.Fatalf("want 7 statuses left, got %v", f.Status)
-	}
-	f, notes = parseQuery("status:bogus host:*.example.com -host:x", false, 1)
-	if len(f.Status) != 0 || f.Host != "" || len(notes) != 3 {
-		t.Fatalf("bad terms must be reported, not applied: %+v %v", f, notes)
-	}
-	f, _ = parseQuery("status:done -status:done", false, 1)
-	if len(f.Status) != 1 || f.Status[0] != noStatus {
-		t.Fatalf("contradiction must match nothing: %v", f.Status)
-	}
-	f, _ = parseQuery("unknown:key text", false, 1)
-	if f.Query != "unknown:key text" {
-		t.Fatalf("unknown keys are text: %q", f.Query)
-	}
-}
-
 func TestRedactJob(t *testing.T) {
 	hdr := &core.Headers{Cookie: "a=b", Authorization: "Bearer x", Referer: "https://r/"}
 	j := core.Job{

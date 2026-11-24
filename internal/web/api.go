@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -305,7 +306,28 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 		s.apiErr(w, r, err)
 		return
 	}
-	f := JobFilter{Status: statuses, Host: q.Get("host"), Query: q.Get("q"), ShowHidden: q.Get("hidden") == "1", Limit: limit, Offset: offset}
+	// q is the queue page's query box (status:failed -host:x.com size:>1g words);
+	// status and host stay as extra filters. Bad parts of q are reported in "notes".
+	qs := q.Get("q")
+	if len(qs) > 500 {
+		qs = qs[:500]
+	}
+	f, notes := parseQuery(qs, q.Get("hidden") == "1", 1)
+	f.Host, f.Limit, f.Offset = q.Get("host"), limit, offset
+	f.Sort, f.Desc = parseSort(q.Get("sort"), q.Get("dir"))
+	if len(statuses) > 0 {
+		if len(f.Status) == 0 {
+			f.Status = statuses
+		} else {
+			var both []core.Status
+			for _, st := range statuses {
+				if slices.Contains(f.Status, st) {
+					both = append(both, st)
+				}
+			}
+			f.Status = append(both, noStatus) // noStatus matches nothing: it keeps an empty overlap empty
+		}
+	}
 	jobs, total, err := s.d.Jobs.List(r.Context(), f)
 	if err != nil {
 		s.apiErr(w, r, err)
@@ -315,7 +337,11 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	for i := range jobs {
 		out[i] = redactJob(jobs[i])
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": out, "total": total})
+	body := map[string]any{"jobs": out, "total": total}
+	if len(notes) > 0 {
+		body["notes"] = notes
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) apiGet(w http.ResponseWriter, r *http.Request) {

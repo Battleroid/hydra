@@ -152,18 +152,131 @@ func (j *Jobs) matches(job *core.Job, f web.JobFilter) bool {
 	if f.Host != "" && job.Host != f.Host {
 		return false
 	}
+	if len(f.Hosts) > 0 && !slices.Contains(f.Hosts, job.Host) || slices.Contains(f.NotHosts, job.Host) {
+		return false
+	}
+	has := func(list []string, v string) bool {
+		return slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, v) })
+	}
+	kind := ""
+	if job.Resolved != nil {
+		kind = job.Resolved.Kind
+	}
+	if len(f.Rules) > 0 && !has(f.Rules, job.Rule) || has(f.NotRules, job.Rule) {
+		return false
+	}
+	if len(f.Kinds) > 0 && !has(f.Kinds, kind) || has(f.NotKinds, kind) {
+		return false
+	}
+	in := func(w [2]time.Time) bool {
+		return (w[0].IsZero() || !job.CreatedAt.Before(w[0])) && (w[1].IsZero() || job.CreatedAt.Before(w[1]))
+	}
+	span := func(r [2]int64) bool { return job.Size >= r[0] && (r[1] < 0 || job.Size <= r[1]) }
+	for _, w := range f.AddedIn {
+		if !in(w) {
+			return false
+		}
+	}
+	for _, w := range f.AddedNot {
+		if in(w) {
+			return false
+		}
+	}
+	for _, r := range f.SizeIn {
+		if !span(r) {
+			return false
+		}
+	}
+	for _, r := range f.SizeNot {
+		if span(r) {
+			return false
+		}
+	}
+	hay := strings.ToLower(job.Title + " " + job.Request.PageURL + " " + job.DestPath)
 	if f.Query != "" {
-		hay := strings.ToLower(job.Title + " " + job.Request.PageURL + " " + job.DestPath)
 		for _, w := range strings.Fields(strings.ToLower(f.Query)) {
 			if !strings.Contains(hay, w) {
 				return false
 			}
 		}
 	}
+	for _, t := range f.Terms {
+		if !strings.Contains(hay, strings.ToLower(t)) {
+			return false
+		}
+	}
+	for _, t := range f.NotTerms {
+		if strings.Contains(hay, strings.ToLower(t)) {
+			return false
+		}
+	}
 	return true
 }
 
-// List filters newest first.
+// statusRank mirrors the store's order: running, waiting, stopped, finished.
+func statusRank(st core.Status) int {
+	switch st {
+	case core.StatusDownloading:
+		return 0
+	case core.StatusMuxing:
+		return 1
+	case core.StatusResolving:
+		return 2
+	case core.StatusQueued:
+		return 3
+	case core.StatusPaused:
+		return 4
+	case core.StatusFailed:
+		return 5
+	case core.StatusDone:
+		return 6
+	}
+	return 7
+}
+
+// sortJobs orders like store.ListJobs: by the key, then newest first.
+func sortJobs(all []core.Job, key string, desc bool) {
+	cmp := func(a, b core.Job) int {
+		switch key {
+		case "title":
+			return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
+		case "host":
+			return strings.Compare(a.Host, b.Host)
+		case "status":
+			return statusRank(a.Status) - statusRank(b.Status)
+		case "size":
+			return int(a.Size - b.Size)
+		case "dest":
+			return strings.Compare(strings.ToLower(a.DestPath), strings.ToLower(b.DestPath))
+		case "updated":
+			return a.UpdatedAt.Compare(b.UpdatedAt)
+		case "added":
+			if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+				return c
+			}
+			return strings.Compare(a.ID, b.ID)
+		}
+		return 0
+	}
+	if !slices.Contains([]string{"title", "host", "status", "size", "dest", "added", "updated"}, key) {
+		key, desc = "added", true
+	}
+	slices.SortStableFunc(all, func(a, b core.Job) int {
+		c := cmp(a, b)
+		if desc {
+			c = -c
+		}
+		if c != 0 || key == "added" {
+			return c
+		}
+		if c = b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+}
+
+// List filters and sorts; newest first unless the filter says otherwise.
 func (j *Jobs) List(_ context.Context, f web.JobFilter) ([]core.Job, int, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -173,6 +286,7 @@ func (j *Jobs) List(_ context.Context, f web.JobFilter) ([]core.Job, int, error)
 			all = append(all, *job)
 		}
 	}
+	sortJobs(all, f.Sort, f.Desc)
 	total := len(all)
 	if f.Limit <= 0 {
 		f.Limit = 50
