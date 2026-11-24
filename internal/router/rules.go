@@ -75,6 +75,7 @@ type Rule struct {
 	Title     *regexp.Regexp
 	Dest      string
 	Proxy     string
+	Pool      string // "" (inherit HYDRA_POOL_DEFAULT) | off | single | spread
 	Quality   core.Quality
 	Overwrite string
 
@@ -127,6 +128,7 @@ type ruleDoc struct {
 	Match   matchDoc `yaml:"match"`
 	Dest    string   `yaml:"dest"`
 	Proxy   string   `yaml:"proxy"`
+	Pool    string   `yaml:"pool"`
 	Quality struct {
 		MaxHeight int  `yaml:"maxHeight"`
 		HighFPS   bool `yaml:"highFps"`
@@ -136,7 +138,7 @@ type ruleDoc struct {
 }
 
 func (r *ruleDoc) UnmarshalYAML(n *yaml.Node) error {
-	if err := checkKeys(n, "name", "match", "dest", "proxy", "quality", "overwrite"); err != nil {
+	if err := checkKeys(n, "name", "match", "dest", "proxy", "pool", "quality", "overwrite"); err != nil {
 		return err
 	}
 	type plain ruleDoc
@@ -239,7 +241,7 @@ func Parse(data []byte) (*Rules, error) {
 			return nil, fail("duplicate rule name")
 		}
 		seen[d.Name] = true
-		r := &Rule{Name: d.Name, Line: d.line, Dest: d.Dest, Proxy: d.Proxy, Overwrite: d.Overwrite,
+		r := &Rule{Name: d.Name, Line: d.line, Dest: d.Dest, Proxy: d.Proxy, Pool: strings.ToLower(strings.TrimSpace(d.Pool)), Overwrite: d.Overwrite,
 			Quality: core.Quality{MaxHeight: d.Quality.MaxHeight, HighFPS: d.Quality.HighFPS}}
 		for _, h := range d.Match.Host {
 			h = strings.ToLower(strings.TrimSpace(h))
@@ -293,6 +295,14 @@ func Parse(data []byte) (*Rules, error) {
 				return nil, fail("proxy scheme %q not supported (socks5, socks5h, http, https)", u.Scheme)
 			}
 		}
+		switch r.Pool {
+		case "", PoolOff, PoolSingle, PoolSpread:
+		default:
+			return nil, fail("pool %q: want off, single or spread", d.Pool)
+		}
+		if r.Proxy != "" && r.Pool != "" && r.Pool != PoolOff {
+			return nil, fail("proxy and pool: %s both choose the outbound route; keep one of them", r.Pool)
+		}
 		if !r.HasMatch() && i != len(doc.Rules)-1 {
 			return nil, fail("a rule with no match must be last (it would shadow the rules after it)")
 		}
@@ -304,6 +314,13 @@ func Parse(data []byte) (*Rules, error) {
 	}
 	return rs, nil
 }
+
+// Proxy pool modes for a rule's `pool:` key.
+const (
+	PoolOff    = "off"    // no pool: direct, or the rule's (or HYDRA_PROXY's) proxy
+	PoolSingle = "single" // one pool proxy carries the whole job, resolve included
+	PoolSpread = "spread" // the download's pieces spread over several pool proxies
+)
 
 func checkOverwrite(v string) error {
 	switch v {
@@ -383,6 +400,7 @@ type Match struct {
 	Rule      string
 	Captures  map[string]string
 	Proxy     string       // per-rule outbound proxy, "" for none
+	Pool      string       // per-rule pool mode; "" = inherit the global default
 	Quality   core.Quality // per-rule limits; zero = best
 	Overwrite string       // rule policy, else the file default
 	Root      string       // library root the rendered path is relative to
@@ -494,7 +512,7 @@ func (rs *Rules) newMatch(r *Rule, u *url.URL, host, title string, client map[st
 	if ow == "" {
 		ow = rs.Overwrite
 	}
-	return &Match{Rule: r.Name, Captures: caps, Proxy: r.Proxy, Quality: r.Quality, Overwrite: ow,
+	return &Match{Rule: r.Name, Captures: caps, Proxy: r.Proxy, Pool: r.Pool, Quality: r.Quality, Overwrite: ow,
 		Root: rs.Root, rule: r, vars: v, query: q}
 }
 

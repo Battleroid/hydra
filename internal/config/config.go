@@ -37,10 +37,28 @@ type Config struct {
 	TrustedProxy   []string
 	InsecureNoAuth bool // HYDRA_INSECURE_NO_AUTH=1 allows an empty admin password
 	ResolveTimeout time.Duration
+
+	// Proxy pool. Nothing is fetched or leased until a source is configured
+	// and a rule (or the default) picks a pool mode.
+	PoolDefault       string        // HYDRA_POOL_DEFAULT: off (default) | single | spread
+	PoolSources       []string      // HYDRA_POOL_SOURCES: free-list URLs, optionally "socks5=https://..."
+	PoolCheckURL      string        // HYDRA_POOL_CHECK_URL: HTTPS target of the health check
+	PoolCheckInterval time.Duration // HYDRA_POOL_CHECK_INTERVAL (10m)
+	PoolMax           int           // HYDRA_POOL_MAX (2000)
+	PoolSpread        int           // HYDRA_POOL_SPREAD: proxies leased per spread job (8)
+	PoolPerProxy      int           // HYDRA_POOL_PER_PROXY: pieces in flight per proxy (2)
 }
+
+// DefaultPoolCheckURL is Google's connectivity-check endpoint (what Android
+// and Chrome probe): HTTPS on a global anycast front, an empty 204 body, no
+// cookies, and stable for over a decade. Any HTTPS URL that answers 2xx works.
+const DefaultPoolCheckURL = "https://www.gstatic.com/generate_204"
 
 // RulesPath is the rule file location.
 func (c Config) RulesPath() string { return filepath.Join(c.ConfigDir, "rules.yaml") }
+
+// ProxiesPath is the hand-kept proxy list, reloaded when it changes.
+func (c Config) ProxiesPath() string { return filepath.Join(c.ConfigDir, "proxies.txt") }
 
 // DBPath is the SQLite database location.
 func (c Config) DBPath() string { return filepath.Join(c.DataDir, "hydra.db") }
@@ -99,6 +117,35 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		TrustedProxy:   splitList(getenv("HYDRA_TRUSTED_PROXIES")),
 		InsecureNoAuth: boolean("HYDRA_INSECURE_NO_AUTH", false),
 		ResolveTimeout: time.Duration(num("HYDRA_RESOLVE_TIMEOUT", 90, 10, 600)) * time.Second,
+
+		PoolDefault:  strings.ToLower(str("HYDRA_POOL_DEFAULT", "off")),
+		PoolSources:  splitList(getenv("HYDRA_POOL_SOURCES")),
+		PoolCheckURL: str("HYDRA_POOL_CHECK_URL", DefaultPoolCheckURL),
+		PoolMax:      num("HYDRA_POOL_MAX", 2000, 10, 50000),
+		PoolSpread:   num("HYDRA_POOL_SPREAD", 8, 1, 64),
+		PoolPerProxy: num("HYDRA_POOL_PER_PROXY", 2, 1, 16),
+	}
+	c.PoolCheckInterval = 10 * time.Minute
+	if v := strings.TrimSpace(getenv("HYDRA_POOL_CHECK_INTERVAL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 30*time.Second || d > 24*time.Hour {
+			errs = append(errs, fmt.Errorf("HYDRA_POOL_CHECK_INTERVAL: want a duration from 30s to 24h such as 10m, got %q", v))
+		} else {
+			c.PoolCheckInterval = d
+		}
+	}
+	switch c.PoolDefault {
+	case "off", "single", "spread":
+	default:
+		errs = append(errs, fmt.Errorf("HYDRA_POOL_DEFAULT: want off, single or spread, got %q", c.PoolDefault))
+	}
+	if u, err := url.Parse(c.PoolCheckURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("HYDRA_POOL_CHECK_URL: want an absolute https URL (the check proves a TLS tunnel), got %q", c.PoolCheckURL))
+	}
+	for _, s := range c.PoolSources {
+		if err := ValidPoolSource(s); err != nil {
+			errs = append(errs, fmt.Errorf("HYDRA_POOL_SOURCES: %w", err))
+		}
 	}
 	if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, fmt.Errorf("HYDRA_PUBLIC_URL: want an absolute http(s) URL, got %q", c.PublicURL))
@@ -141,6 +188,24 @@ func ValidProxy(p string) error {
 	}
 	if u.Hostname() == "" || u.Port() == "" {
 		return fmt.Errorf("want host:port in %q", p)
+	}
+	return nil
+}
+
+// ValidPoolSource checks a free-list source: an http(s) URL, optionally
+// prefixed with the scheme its bare ip:port lines use ("socks5=https://...").
+func ValidPoolSource(s string) error {
+	if scheme, rest, ok := strings.Cut(s, "="); ok && !strings.Contains(scheme, "/") {
+		switch scheme {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			return fmt.Errorf("%q: unsupported scheme prefix %q (want http, https, socks5, socks5h)", s, scheme)
+		}
+		s = rest
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q is not an http(s) URL", s)
 	}
 	return nil
 }
