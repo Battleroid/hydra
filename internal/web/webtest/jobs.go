@@ -336,6 +336,7 @@ func (j *Jobs) Stats(_ context.Context) (web.Stats, error) {
 			s.Failed++
 		}
 	}
+	s.Running, s.Slots, s.PerHost = s.Active, 3, 2
 	return s, nil
 }
 

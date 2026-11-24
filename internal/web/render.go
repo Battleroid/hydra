@@ -78,6 +78,8 @@ type view struct {
 	Flash  *flash
 	// SignOut shows the sign-out control (not in open mode).
 	SignOut bool
+	// Pool shows the Proxies page in the nav (the server has a pool).
+	Pool bool
 }
 
 // Renderer executes page templates.
@@ -153,7 +155,7 @@ func (rd *Renderer) exec(w http.ResponseWriter, r *http.Request, status int, nam
 		http.Error(w, "template missing", http.StatusInternalServerError)
 		return
 	}
-	v := view{Page: p, Site: rd.site, Path: r.URL.Path, NavKey: NavKey(r.URL), Layout: LayoutApp}
+	v := view{Page: p, Site: rd.site, Path: r.URL.Path, NavKey: NavKey(r.URL), Layout: LayoutApp, Pool: rd.s == nil || rd.s.d.Proxies != nil}
 	if l, ok := pageLayouts[name]; ok {
 		v.Layout = l
 	}

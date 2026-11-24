@@ -158,6 +158,7 @@ func (s *Server) routes() {
 	rt.Handle("GET /settings", s.settingsPage, Session())
 	rt.Handle("POST /settings/tokens", s.tokenCreate, Session())
 	rt.Handle("POST /settings/tokens/{id}/revoke", s.tokenRevoke, Session())
+	rt.Handle("POST /settings/runtime", s.settingsRuntimeSave, Session())
 
 	// Library files: the UI's player and downloads, and API clients.
 	rt.Handle("GET /library/raw/{path...}", s.serveRaw, API())
@@ -173,6 +174,8 @@ func (s *Server) routes() {
 	rt.Handle("DELETE /api/v1/jobs/{id}", s.apiDelete, API())
 	rt.Handle("POST /api/v1/rules/test", s.apiRuleTest, API(), MaxBody(maxRulesText+4096))
 	rt.Handle("GET /api/v1/events", s.events, API())
+	rt.Handle("GET /api/v1/settings", s.apiSettingsGet, API())
+	rt.Handle("PUT /api/v1/settings", s.apiSettingsPut, API())
 
 	s.proxyRoutes(rt)
 	rt.Handle("GET /", s.notFound, Public())

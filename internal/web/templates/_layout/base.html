@@ -67,7 +67,7 @@ menu; the sidebar holds nav[aria-label=Main].
   <li><a class="pb-nav__item" href="/"{{if eq $k "queue"}} aria-current="page"{{end}}>{{template "pb.icon" "download"}}Queue</a></li>
   <li><a class="pb-nav__item" href="/library"{{if eq $k "library"}} aria-current="page"{{end}}>{{template "pb.icon" "folder"}}Library</a></li>
   <li><a class="pb-nav__item" href="/rules"{{if eq $k "rules"}} aria-current="page"{{end}}>{{template "pb.icon" "filter"}}Rules</a></li>
-  <li><a class="pb-nav__item" href="/proxies"{{if hasPrefix .Path "/proxies"}} aria-current="page"{{end}}>{{template "pb.icon" "network"}}Proxies</a></li>
+  {{if .Pool}}<li><a class="pb-nav__item" href="/proxies"{{if hasPrefix .Path "/proxies"}} aria-current="page"{{end}}>{{template "pb.icon" "network"}}Proxies</a></li>{{end}}
   <li><a class="pb-nav__item" href="/settings"{{if eq $k "settings"}} aria-current="page"{{end}}>{{template "pb.icon" "settings"}}Settings</a></li>
 </ul>
 </nav>{{end}}

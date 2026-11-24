@@ -512,7 +512,7 @@ func (s *System) Info(context.Context) web.SystemInfo { return s.Info_ }
 func Deps() (web.Deps, *Jobs, *Library) {
 	jobs, lib := NewJobs(), NewLibrary()
 	return web.Deps{
-		Jobs: jobs, Rules: NewRules(), Library: lib, Tokens: NewTokens(), System: NewSystem(),
+		Jobs: jobs, Rules: NewRules(), Library: lib, Tokens: NewTokens(), System: NewSystem(), Settings: NewSettings(nil, true),
 		AdminPassword: "hunter2", SessionKey: bytes.Repeat([]byte("k"), 32), PublicURL: "https://hydra.example.com",
 		Userscript: []byte("// ==UserScript==\n// @name hydra\n// ==/UserScript==\nconst SERVER = \"{{SERVER_URL}}\";\n"),
 	}, jobs, lib

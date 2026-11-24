@@ -143,6 +143,15 @@ hydra can spread downloads over many proxies, typically free public ones. It is 
 - Five failures in a row mark a proxy dead. Dead proxies from lists are evicted after 6 hours.
 - A site's own errors, such as 404, do not count against a proxy.
 
+**Runtime settings.** The settings page has a **Downloads** section (jobs at once, jobs per site, segments per job, a bandwidth cap in KiB/s; from `HYDRA_CONCURRENCY`, `HYDRA_PER_HOST`, `HYDRA_SEGMENT_CONCURRENCY` and `HYDRA_BANDWIDTH`, default 3, 2, 8 and 0 for unlimited) and a **Proxy pool** section (the pool's on/off switch, default mode, direct connection, spread width, pieces per proxy, check interval, size cap). The environment variables give the defaults; a value saved on the page (or with `PUT /api/v1/settings`) wins over the environment, survives restarts, and applies at once. Each field shows where its value comes from (default, env or saved) and has a reset that drops the saved value. Raising a limit starts waiting jobs straight away; lowering one stops nothing, it only holds new jobs until enough finish. Segments per job, spread width and pieces per proxy apply to jobs that start after the change. `GET /api/v1/settings` lists every setting; `PUT` takes `{"values": {"jobs.perHost": 4, "pool.enabled": false}, "reset": ["pool.max"]}`, all or nothing. With the pool switched off, every job goes direct whatever its `pool:` rule says (one log line per job), and list fetches and health checks pause. `HYDRA_POOL=off` starts no pool at all: rules that ask for one go direct, and the Proxies page and the pool settings are hidden.
+
+**Direct connection** (`HYDRA_POOL_DIRECT`, the setting, or a rule's `direct:` key): may a pool job use the job's own route, which is direct, or the rule's `proxy:` or `HYDRA_PROXY` when set?
+- `never`: proxies only; a job fails when they do (the behaviour before v0.3).
+- `fallback` (default): in spread, a piece the proxies cannot carry (no healthy proxy to lease within the lease wait, or the piece's tries used up) goes direct instead of failing the attempt, logged once per job. A spread or single job with nothing to lease at the start runs direct. In single, when the leased proxy dies and nothing replaces it, the job resolves the page again directly (the link may be tied to the proxy's address) and resumes: the parts and segments already finished are kept.
+- `mix`: in spread, the direct connection is one more carrier next to the proxies, with up to the per-proxy number of pieces in flight; like any carrier it takes the next piece as soon as it is free, so a fast link carries more. In single it behaves like `fallback`.
+
+Direct pieces feed no proxy score; the job log says how many pieces and bytes the direct connection carried. Under the default `fallback`, a pool rule that used to fail when its proxies did now finishes from this server's own address; set `never` (globally or on the rule) where that matters. An IP-bound link in spread still falls back to `single` through one proxy, also in `mix`.
+
 **Rule key `pool:`** is `off`, `single` or `spread`. A rule without it gets `HYDRA_POOL_DEFAULT` (default `off`). Setting both `proxy:` and `pool: single|spread` on one rule is a validation error.
 
 | Mode | What happens |
@@ -174,7 +183,9 @@ The same is available as JSON under `/api/v1/proxies`.
 
 | Variable | Default | |
 |---|---|---|
+| `HYDRA_POOL` | `on` | `off` starts no pool at all and hides the Proxies page and the pool settings. |
 | `HYDRA_POOL_DEFAULT` | `off` | Mode for rules without `pool:` (`off`, `single`, `spread`). |
+| `HYDRA_POOL_DIRECT` | `fallback` | Direct connection for pool jobs: `never`, `fallback` or `mix`. |
 | `HYDRA_POOL_SOURCES` | none | Comma-separated free-list URLs, optionally `scheme=URL`. |
 | `HYDRA_POOL_CHECK_URL` | `https://www.gstatic.com/generate_204` | HTTPS target of the health check. |
 | `HYDRA_POOL_CHECK_INTERVAL` | `10m` | How often healthy proxies are re-checked (30s–24h). |
