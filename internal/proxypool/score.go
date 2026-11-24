@@ -103,7 +103,10 @@ func wilsonLower(s, n, z float64) float64 {
 
 // record applies one outcome. dur and bytes describe a transfer (speed);
 // latency, when > 0, is a health check's round trip.
-func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Duration, status int, msg string) {
+// check marks a health-check outcome. A passing check makes a proxy leasable
+// again but does not clear a streak that downloads built: a proxy that
+// tunnels to the check URL yet cannot carry media must keep backing off.
+func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Duration, status int, msg string, check bool) {
 	if !ok && (status == StatusCanceled || !proxyFault(status)) {
 		return
 	}
@@ -112,12 +115,17 @@ func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Du
 	if ok {
 		p.succ++
 		p.totalOK++
-		p.consec = 0
+		keep := check && p.dlFail
+		if !keep {
+			p.consec, p.dlFail = 0, false
+		}
 		p.cooldown = time.Time{}
 		p.deadSince = time.Time{}
 		p.state = StateHealthy
 		p.lastOK = now
-		p.lastErr = ""
+		if !keep {
+			p.lastErr = "" // keep the download error a check cannot vouch against
+		}
 		if latency > 0 {
 			p.latency = latency
 		}
@@ -132,6 +140,9 @@ func (p *proxy) record(now time.Time, ok bool, bytes int64, dur, latency time.Du
 		return
 	}
 	wasDead := p.state == StateDead
+	if !check {
+		p.dlFail = true
+	}
 	p.fail++
 	p.totalFail++
 	p.consec++

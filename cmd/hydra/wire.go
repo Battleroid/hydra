@@ -166,12 +166,11 @@ func downloaderAdapter(cfg config.Config) queue.Downloader {
 		}
 		d := &download{root: cfg.Library}
 		if ps, ok := in.Pool.(*poolSession); ok {
-			switch {
-			case ps.chooser != nil:
-				spec.Pieces = ps.chooser // pieces over the leased proxies
-				spec.PieceSize = spreadPieceSize
-			case ps.single != nil:
-				// One free proxy carries everything: keep it to the per-proxy limit.
+			// Pieces go over the leased proxies: several (spread) or the one
+			// that also carries the manifests (single, via spec.Proxy).
+			spec.Pieces = ps.chooser
+			spec.PieceSize = spreadPieceSize
+			if ps.single != nil {
 				spec.SegmentConcurrency = min(max(spec.SegmentConcurrency, 1), ps.perProxy)
 				d.pool = ps
 			}

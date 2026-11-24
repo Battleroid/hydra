@@ -338,3 +338,42 @@ func TestPieceCredentialScope(t *testing.T) {
 		t.Fatal("parseContentRange")
 	}
 }
+
+// A link that expires mid-download is refused through every proxy: that is
+// the link's doing, so the piece stops with the HTTP error (the queue
+// resolves again) and no proxy is charged for it.
+func TestSpreadExpiredLinkIsNotTheProxies(t *testing.T) {
+	blob := mediaBlob(t, 2<<20)
+	srv := newRangeServer(t, blob)
+	var mu sync.Mutex
+	served := 0
+	srv.deny = func(r *http.Request) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodGet {
+			return false
+		}
+		served++
+		return served > 3 // the token dies after three parts
+	}
+	fleet := proxytest.Fleet(t, 3, 70)
+	ch := newTestChooser(1, fleet...)
+	j := NewJob("t", Spec{
+		Kind: core.KindDirect, URL: srv.URL + "/file.mp4", OutputDir: t.TempDir(), Filename: "f", Ext: "mp4",
+		Pieces: ch, PieceSize: 256 << 10, RetryBackoff: time.Millisecond,
+	}, &recSink{})
+	_, err := j.Run(context.Background())
+	var he *HTTPError
+	if errors.Is(err, ErrIPBound) || !errors.As(err, &he) || he.Status != http.StatusForbidden {
+		t.Fatalf("err = %v, want the 403 (expired), not IP-bound", err)
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for p, fails := range ch.fails {
+		for _, s := range fails {
+			if s == http.StatusForbidden {
+				t.Fatalf("%s was charged a 403 for an expired link: %v", p, fails)
+			}
+		}
+	}
+}

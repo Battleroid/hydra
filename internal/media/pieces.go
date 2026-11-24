@@ -66,9 +66,8 @@ type pieceSet struct {
 	mu       sync.Mutex
 	clients  map[string]*http.Client
 	trs      []*http.Transport
-	ok       int             // pieces that got through a pool proxy
-	refused  map[string]bool // proxies that answered 401/403
-	failures int             // failed tries, for log throttling
+	ok       int // pieces that got through a pool proxy
+	failures int // failed tries, for log throttling
 }
 
 func newPieceSet(j *Job, base *fetcher) *pieceSet {
@@ -77,7 +76,6 @@ func newPieceSet(j *Job, base *fetcher) *pieceSet {
 		timeout: j.spec.PieceTimeout,
 		tries:   retryCount(j.spec.RetryLimit) + 3,
 		clients: map[string]*http.Client{},
-		refused: map[string]bool{},
 	}
 	if ps.timeout <= 0 {
 		ps.timeout = defaultPieceTimeout
@@ -210,25 +208,69 @@ func (t *pieceTry) cause(err error) error {
 	return err
 }
 
-// verdict is the error a try reports. A 401/403 before any piece of this job
-// got through is reported without a verdict: it may be the proxy that is
-// blocked, or the link that is bound to the resolving address (ErrIPBound),
-// and the proxies should not pay for the latter. Once a piece has got
-// through, a refusal is the proxy's.
+// A 401 or 403 through a pool proxy is ambiguous: the proxy may be blocked by
+// the site, or the link itself refused (expired, or bound to the address that
+// resolved it). So a refused try reports no verdict, and the piece goes to
+// another proxy:
+//   - another proxy gets it: the refusing proxies were blocked, and are
+//     penalised then (Penalizer);
+//   - a second proxy refuses it too: the link is refused. Before any piece of
+//     the job got through that is ErrIPBound (the job's own route was let in
+//     moments ago); after, the link expired, and the HTTPError goes up so the
+//     queue resolves it again. No proxy pays for either.
 func (ps *pieceSet) verdict(err error) error {
-	var he *HTTPError
-	if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusUnauthorized) {
-		ps.mu.Lock()
-		ok := ps.ok
-		ps.mu.Unlock()
-		if ok == 0 {
-			return errNoVerdict
-		}
+	if refusal(err) != nil {
+		return errNoVerdict
 	}
 	return err
 }
 
 var errNoVerdict = errors.New("no verdict")
+
+// Penalizer is optional on a ProxyChooser: it charges a proxy for a failure
+// that only turned out to be its fault later (a refusal another proxy did
+// not repeat).
+type Penalizer interface {
+	Penalize(proxyURL string, status int)
+}
+
+// refusal returns the HTTPError of a 401/403, else nil.
+func refusal(err error) *HTTPError {
+	var he *HTTPError
+	if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusUnauthorized) {
+		return he
+	}
+	return nil
+}
+
+// refusals tracks the proxies that refused one piece.
+type refusals struct {
+	proxies []string
+	status  int
+}
+
+// add records a refusing proxy and says whether the link itself is refused.
+func (r *refusals) add(proxy string, status int) bool {
+	r.status = status
+	for _, p := range r.proxies {
+		if p == proxy {
+			return false
+		}
+	}
+	r.proxies = append(r.proxies, proxy)
+	return len(r.proxies) >= 2
+}
+
+// settle charges the refusing proxies once another proxy got the piece.
+func (ps *pieceSet) settle(r *refusals) {
+	pz, ok := ps.ch.(Penalizer)
+	if !ok {
+		return
+	}
+	for _, p := range r.proxies {
+		pz.Penalize(p, r.status)
+	}
+}
 
 // finish reports the try's outcome to the chooser, once.
 func (t *pieceTry) finish(parent context.Context, err error, n int64) {
@@ -253,28 +295,28 @@ func (t *pieceTry) finish(parent context.Context, err error, n int64) {
 	}
 }
 
-// failed records a failed try: it logs (throttled) and reports whether the
-// refusals now add up to an IP-bound link.
-func (ps *pieceSet) failed(what string, t *pieceTry, err error) error {
+// failed records a failed try: it logs (throttled) and returns an error that
+// ends the piece when two proxies refused it (see verdict).
+func (ps *pieceSet) failed(what string, t *pieceTry, err error, r *refusals) error {
 	ps.mu.Lock()
 	ps.failures++
 	n := ps.failures
-	var he *HTTPError
-	var bound error
-	if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusUnauthorized) {
-		ps.refused[t.proxy] = true
-		if ps.ok == 0 && len(ps.refused) >= 2 {
-			bound = fmt.Errorf("%w: HTTP %d through %d pool proxies while the job's own route was let in", ErrIPBound, he.Status, len(ps.refused))
-		}
-	}
+	ok := ps.ok
 	ps.mu.Unlock()
+	if he := refusal(err); he != nil && r.add(t.proxy, he.Status) {
+		if ok == 0 {
+			return fmt.Errorf("%w: HTTP %d through %d pool proxies while the job's own route was let in", ErrIPBound, he.Status, len(r.proxies))
+		}
+		ps.j.logf("warn", "%s was refused through %d pool proxies after other pieces got through: the link itself was refused", what, len(r.proxies))
+		return err
+	}
 	switch {
 	case n < maxPieceLogs:
 		ps.j.logf("warn", "%s via %s failed: %v; trying another proxy", what, proxyAddr(t.proxy), err)
 	case n == maxPieceLogs:
 		ps.j.logf("warn", "%s via %s failed: %v; further piece failures are not logged", what, proxyAddr(t.proxy), err)
 	}
-	return bound
+	return nil
 }
 
 func (ps *pieceSet) succeeded() {
@@ -304,6 +346,7 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 	var lastErr error
 	last := ""
 	what := fmt.Sprintf("part %d", piece+1)
+	var refused refusals
 	for attempt := 0; attempt < ps.tries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return done, err
@@ -331,13 +374,14 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		t.finish(ctx, ps.verdict(err), n)
 		if err == nil {
 			ps.succeeded()
+			ps.settle(&refused)
 			return done, nil
 		}
 		if ctx.Err() != nil {
 			return done, ctx.Err()
 		}
-		if bound := ps.failed(what, t, err); bound != nil {
-			return done, bound
+		if stop := ps.failed(what, t, err, &refused); stop != nil {
+			return done, stop
 		}
 		lastErr = err
 	}
@@ -539,6 +583,7 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 	piece := int(ps.next.Add(1))
 	var lastErr error
 	last := ""
+	var refused refusals
 	for attempt := 0; attempt < ps.tries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -560,6 +605,7 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		t.finish(ctx, ps.verdict(err), n)
 		if err == nil {
 			ps.succeeded()
+			ps.settle(&refused)
 			return data, nil
 		}
 		if n > 0 {
@@ -571,8 +617,8 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		if errors.Is(err, ErrDRM) {
 			return nil, err
 		}
-		if bound := ps.failed("segment "+shortURL(urlPath(seg.URL)), t, err); bound != nil {
-			return nil, bound
+		if stop := ps.failed("segment "+shortURL(urlPath(seg.URL)), t, err, &refused); stop != nil {
+			return nil, stop
 		}
 		lastErr = err
 	}

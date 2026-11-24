@@ -50,6 +50,10 @@ func poolOpener(pool *proxypool.Pool, cfg config.Config) queue.PoolOpener {
 			}
 			s.single = ls[0]
 			s.addSecret(ls[0].URL())
+			// Its pieces still go through a chooser, for the stall timeout, range
+			// checks, credential scoping and per-piece scoring; never topped up,
+			// since the link may be tied to this one proxy's address.
+			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{NoTopUp: true, Logf: s.scrubbedLog})
 			logf("info", "proxy pool (single): resolving and downloading through "+ls[0].Addr())
 		case queue.PoolSpread:
 			ls, err := pool.Lease(ctx, max(cfg.PoolSpread, 1), host)
@@ -61,7 +65,7 @@ func poolOpener(pool *proxypool.Pool, cfg config.Config) queue.PoolOpener {
 				addrs[i] = l.Addr()
 				s.addSecret(l.URL())
 			}
-			s.chooser = pool.NewChooser(ls, host, func(level, msg string) { logf(level, s.Scrub(msg)) })
+			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{Want: max(cfg.PoolSpread, 1), Logf: s.scrubbedLog})
 			logf("info", "proxy pool (spread): pieces over "+strconv.Itoa(len(ls))+" proxies: "+strings.Join(addrs, ", "))
 		default:
 			return nil, errors.New("unknown pool mode " + mode)
@@ -69,6 +73,8 @@ func poolOpener(pool *proxypool.Pool, cfg config.Config) queue.PoolOpener {
 		return s, nil
 	}
 }
+
+func (s *poolSession) scrubbedLog(level, msg string) { s.logf(level, s.Scrub(msg)) }
 
 func (s *poolSession) addSecret(proxyURL string) {
 	s.mu.Lock()
@@ -107,16 +113,21 @@ func (s *poolSession) Scrub(msg string) string {
 	return msg
 }
 
-// reportDownload feeds a single-mode download's outcome into the lease.
-func (s *poolSession) reportDownload(size int64, dur time.Duration, err error) {
+// reportDownload settles a single-mode download with the lease. Its pieces
+// already reported through the chooser; what is left is a failure outside
+// them (a manifest or probe through the same proxy) that looks like the
+// proxy's.
+func (s *poolSession) reportDownload(_ int64, _ time.Duration, err error) {
 	if s.single == nil {
 		return
 	}
 	s.mu.Lock()
 	s.reported = true
 	s.mu.Unlock()
-	ok, status := outcome(err)
-	s.single.ReportErr(ok, size, dur, status, s.Scrub(errText(err)))
+	var he *media.HTTPError
+	if ok, status := outcome(err); !ok && status == 0 && !errors.As(err, &he) && looksLikeNetwork(err) {
+		s.single.ReportErr(false, 0, 0, 0, s.Scrub(errText(err)))
+	}
 }
 
 // Close implements queue.PoolSession. A single-mode attempt that never got

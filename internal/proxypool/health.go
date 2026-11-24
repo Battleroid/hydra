@@ -94,12 +94,12 @@ func (p *Pool) runCheck(ctx context.Context, px *proxy) {
 	px.lastChecked = now
 	px.dirty = true
 	if err != nil {
-		px.record(now, false, 0, 0, 0, 0, "check: "+err.Error())
+		px.record(now, false, 0, 0, 0, 0, "check: "+err.Error(), true)
 	} else {
 		if px.Scheme == "" {
 			px.Scheme = scheme
 		}
-		px.record(now, true, 0, 0, latency, 0, "")
+		px.record(now, true, 0, 0, latency, 0, "", true)
 	}
 	p.signal()
 }

@@ -152,11 +152,14 @@ hydra can spread downloads over many proxies, typically free public ones. It is 
 
 If `HYDRA_POOL_DEFAULT` is `single`, a rule with its own `proxy:` keeps that proxy. If the default is `spread`, such a rule resolves through its proxy and spreads only the pieces.
 
-**IP-bound links.** In spread mode, hydra may get 401 or 403 through two or more pool proxies before any piece has got through, even though the job's own route has just fetched the manifest or size probe. It then marks the link as IP-bound and falls back to `single`: it resolves again and downloads through one proxy, within the same attempt. The job log says so, and that host starts in `single` for the next 6 hours. Refusals before the first success do not count against the proxies, because they cannot yet be told apart from an IP-bound link.
+**IP-bound links.** In spread mode, a piece may get 401 or 403 through two pool proxies before any piece of the job has got through, even though the job's own route has just fetched the manifest or size probe. It then marks the link as IP-bound and falls back to `single`: it resolves again and downloads through one proxy, within the same attempt. The job log says so, and that host starts in `single` for the next 6 hours. A 401 or 403 through a proxy is judged per piece. If another proxy then fetches the piece, the refusing proxy is charged. If a second proxy refuses it after other pieces got through, the link has expired: the queue resolves it again, and no proxy is charged.
 
-**Hostile proxies.** Free proxies are treated as hostile:
-- HTTPS goes through CONNECT tunnels, so TLS is end to end. Cookie and Authorization are only sent over HTTPS, to the media URL's own domain.
+**Hostile proxies.** Free proxies are treated as hostile. In both modes, the download's pieces (ranges and segments) go through these checks:
+- HTTPS goes through CONNECT tunnels, so TLS is end to end. Pieces only carry Cookie and Authorization over HTTPS, to the media URL's own domain.
 - Every range answer must be a 206 with exactly the Content-Range that was asked for. Plain-HTTP pieces that start a file or segment must start with a media signature.
+- A piece try that receives nothing for 30 s is abandoned and retried.
+
+In `single` mode, the page fetch, the manifests and keys also go through the proxy, with the cookies the page needs. Use it only for sites where that is acceptable, or where the media is HTTPS. A proxy with a password does not work with the headless-Chrome stage, and yt-dlp receives the proxy password on its command line inside the container.
 - Proxy passwords never appear in job logs, the UI or the API. They are stored in the database, like `HYDRA_PROXY` is in the environment.
 - Leases are exclusive: a proxy serves one job at a time, so the per-proxy cap holds across jobs. They are released when the attempt ends, including on cancel.
 

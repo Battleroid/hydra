@@ -107,35 +107,35 @@ func TestCooldownBackoffAndDeath(t *testing.T) {
 	px := &proxy{state: StateHealthy}
 	var waits []time.Duration
 	for range deadAfter - 1 {
-		px.record(now, false, 0, 0, 0, 0, "refused")
+		px.record(now, false, 0, 0, 0, 0, "refused", false)
 		waits = append(waits, px.cooldown.Sub(now))
 	}
 	want := []time.Duration{20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second}
 	if fmt.Sprint(waits) != fmt.Sprint(want) || px.state != StateCooling || px.lastErr != "refused" {
 		t.Fatalf("cooldowns %v state %s", waits, px.state)
 	}
-	px.record(now, false, 0, 0, 0, 0, "refused")
+	px.record(now, false, 0, 0, 0, 0, "refused", false)
 	if px.state != StateDead || px.cooldown.Sub(now) != deadRecheck || !px.deadSince.Equal(now) {
 		t.Fatalf("after %d failures: %s, cooldown %s", deadAfter, px.state, px.cooldown.Sub(now))
 	}
 	later := now.Add(time.Hour)
-	px.record(later, false, 0, 0, 0, 0, "still")
+	px.record(later, false, 0, 0, 0, 0, "still", false)
 	if !px.deadSince.Equal(now) {
 		t.Fatal("deadSince moved on a further failure")
 	}
 	// A site's own error says nothing about the proxy; neither does a cancel.
 	before := *px
-	px.record(later, false, 0, 0, 0, 404, "not found")
-	px.record(later, false, 0, 0, 0, StatusCanceled, "")
+	px.record(later, false, 0, 0, 0, 404, "not found", false)
+	px.record(later, false, 0, 0, 0, StatusCanceled, "", false)
 	if px.fail != before.fail || px.consec != before.consec {
 		t.Fatal("404 or cancel counted against the proxy")
 	}
-	px.record(later, true, 1<<20, time.Second, 0, 200, "")
+	px.record(later, true, 1<<20, time.Second, 0, 200, "", false)
 	if px.state != StateHealthy || px.consec != 0 || !px.cooldown.IsZero() || px.bps != 1<<20 || !px.deadSince.IsZero() {
 		t.Fatalf("after success: %+v", px)
 	}
 	rl := &proxy{}
-	rl.record(now, false, 0, 0, 0, http.StatusTooManyRequests, "slow down")
+	rl.record(now, false, 0, 0, 0, http.StatusTooManyRequests, "slow down", false)
 	if rl.cooldown.Sub(now) != cooldown429 {
 		t.Fatalf("429 cooldown %s", rl.cooldown.Sub(now))
 	}
@@ -146,10 +146,10 @@ func TestScoreOrderAndDecay(t *testing.T) {
 	mk := func(ok, bad int, lat time.Duration, bps float64) *proxy {
 		px := &proxy{}
 		for range ok {
-			px.record(now, true, 0, 0, lat, 200, "")
+			px.record(now, true, 0, 0, lat, 200, "", false)
 		}
 		for range bad {
-			px.record(now, false, 0, 0, 0, 0, "x")
+			px.record(now, false, 0, 0, 0, 0, "x", false)
 		}
 		px.bps = bps
 		return px
@@ -190,7 +190,7 @@ func healthyPool(t *testing.T, n int, o Options) *Pool {
 	}
 	p.mu.Lock()
 	for _, px := range p.proxies {
-		px.record(p.o.Now(), true, 0, 0, 50*time.Millisecond, 200, "")
+		px.record(p.o.Now(), true, 0, 0, 50*time.Millisecond, 200, "", false)
 	}
 	p.mu.Unlock()
 	return p
@@ -247,7 +247,7 @@ func TestChooserPerProxyCapRetryAndRetire(t *testing.T) {
 	}
 	var logs []string
 	var lmu sync.Mutex
-	c := p.NewChooser(leases, "site.test", func(_, msg string) { lmu.Lock(); logs = append(logs, msg); lmu.Unlock() })
+	c := p.NewChooser(leases, "site.test", ChooserOptions{Logf: func(_, msg string) { lmu.Lock(); logs = append(logs, msg); lmu.Unlock() }})
 	defer c.Close()
 	if c.Width() != 6 {
 		t.Fatalf("width %d", c.Width())
@@ -589,5 +589,50 @@ func TestStatsPersistAndDelete(t *testing.T) {
 	p3, _ := New(ctx, Options{Store: st})
 	if s := p3.Stats(); s.Total != 1 {
 		t.Fatalf("after delete and restart: %+v", s)
+	}
+}
+
+// A proxy that passes health checks but fails every download must keep
+// backing off: the checks make it leasable again, never erase the streak.
+func TestCheckSuccessKeepsDownloadStreak(t *testing.T) {
+	now := time.Now()
+	px := &proxy{state: StateHealthy}
+	var waits []time.Duration
+	for range 4 {
+		px.record(now, false, 0, 0, 0, 0, "download failed", false)
+		waits = append(waits, px.cooldown.Sub(now))
+		px.record(now, true, 0, 0, 30*time.Millisecond, 0, "", true) // check passes
+		if px.state != StateHealthy || px.lastErr != "download failed" {
+			t.Fatalf("after check: %s %q", px.state, px.lastErr)
+		}
+	}
+	if fmt.Sprint(waits) != fmt.Sprint([]time.Duration{20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second}) {
+		t.Fatalf("cooldowns %v", waits)
+	}
+	px.record(now, false, 0, 0, 0, 0, "download failed", false)
+	if px.state != StateDead {
+		t.Fatalf("state %s after %d download failures", px.state, px.consec)
+	}
+	px.record(now, true, 1<<20, time.Second, 0, 200, "", false) // a real download clears it
+	if px.consec != 0 || px.dlFail || px.lastErr != "" {
+		t.Fatalf("after download success: %+v", px)
+	}
+}
+
+func TestChooserPenalizeAndNoTopUp(t *testing.T) {
+	p := healthyPool(t, 3, Options{PerProxy: 1})
+	ls, _ := p.Lease(context.Background(), 1, "")
+	c := p.NewChooser(ls, "", ChooserOptions{NoTopUp: true})
+	defer c.Close()
+	u, rep, _ := c.Pick(context.Background(), 1, 0)
+	rep(false, 0, StatusCanceled) // a refusal: no verdict
+	for range retireAfter {
+		c.Penalize(u, 403)
+	}
+	if _, _, err := c.Pick(context.Background(), 2, 0); !errors.Is(err, ErrNoProxies) {
+		t.Fatalf("retired single proxy and no top-up: %v", err)
+	}
+	if st := p.Stats(); st.InUse != 0 || st.Cooling != 1 {
+		t.Fatalf("stats %+v", st)
 	}
 }

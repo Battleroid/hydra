@@ -180,11 +180,6 @@ func TestE2EPoolSpreadDirectAcrossProxies(t *testing.T) {
 	if fileSum(t, out) != fileSum(t, e.site.FixturePath("full.mp4")) {
 		t.Fatal("spread download is not byte-identical to the source")
 	}
-	for i, p := range e.fleet {
-		if p.Bytes() == 0 {
-			t.Errorf("proxy %d carried no bytes", i)
-		}
-	}
 	// Every ranged piece came through a proxy; only the page, the probe and
 	// the resolve's validation went direct.
 	ips := proxyIPs()

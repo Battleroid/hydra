@@ -130,6 +130,7 @@ type proxy struct {
 	totalOK     int64
 	totalFail   int64
 	consec      int
+	dlFail      bool // the current streak includes download failures
 	bps         float64
 	lastErr     string
 	decayAt     time.Time
@@ -228,6 +229,11 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 	}
 	for _, r := range prows {
 		px := fromRow(r)
+		// A healthy verdict from a previous run is only trusted while fresh;
+		// otherwise the proxy waits for a check before any job can lease it.
+		if px.state == StateHealthy && o.Now().Sub(px.lastChecked) > o.CheckInterval && o.Now().Sub(px.lastOK) > o.CheckInterval {
+			px.state = ""
+		}
 		p.proxies[px.id] = px
 	}
 	return p, nil
@@ -471,7 +477,7 @@ func (l *Lease) ReportErr(ok bool, bytes int64, dur time.Duration, status int, m
 	if p.proxies[l.px.id] != l.px {
 		return // deleted meanwhile
 	}
-	l.px.record(p.o.Now(), ok, bytes, dur, 0, status, msg)
+	l.px.record(p.o.Now(), ok, bytes, dur, 0, status, msg, false)
 }
 
 // Release returns the proxy to the pool. It is safe to call more than once.
