@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -10,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/config"
 	"github.com/Battleroid/hls-hydra/internal/core"
 	"github.com/Battleroid/hls-hydra/internal/extract"
 	"github.com/Battleroid/hls-hydra/internal/media"
@@ -23,53 +23,86 @@ import (
 
 // poolSession is one job attempt's leases. single: one proxy that the
 // resolver and the downloader both go through (signed links are often tied
-// to the address that fetched the page). spread: cfg.PoolSpread proxies
-// behind a chooser for the download's pieces; the resolve stays on the
-// rule's route. Leases are taken when the session opens and released by
-// Close, which the queue calls when the attempt ends, cancel included.
+// to the address that fetched the page). spread: PoolSpread proxies behind a
+// chooser for the download's pieces (plus the job's own route with direct
+// mix); the resolve stays on the rule's route. direct: no proxies, the pieces
+// go over the job's own route (fallback). Leases are taken when the session
+// opens and released by Close, which the queue calls when the attempt ends,
+// cancel included.
 type poolSession struct {
-	mode     string
+	mode     string // queue.PoolSingle, PoolSpread or PoolDirect
+	direct   string // queue.DirectNever, DirectFallback or DirectMix
 	perProxy int
 	logf     func(level, msg string)
 	single   *proxypool.Lease
-	chooser  *proxypool.Chooser
+	chooser  *proxypool.Chooser // nil for a direct session
+	pieces   media.ProxyChooser // the download's Spec.Pieces
 
 	mu       sync.Mutex
 	reported bool
 	secrets  []string // proxy URLs and passwords to keep out of logs
 }
 
-func poolOpener(pool *proxypool.Pool, cfg config.Config) queue.PoolOpener {
-	return func(ctx context.Context, _, host, mode string, logf func(level, msg string)) (queue.PoolSession, error) {
-		s := &poolSession{mode: mode, perProxy: max(cfg.PoolPerProxy, 1), logf: logf}
+// directSession carries a pool job over its own route.
+func directSession(direct string, width int, logf func(level, msg string)) *poolSession {
+	return &poolSession{mode: queue.PoolDirect, direct: direct, logf: logf, pieces: media.DirectPieces{N: width}}
+}
+
+func poolOpener(pool *proxypool.Pool, live liveFunc) queue.PoolOpener {
+	return func(ctx context.Context, _, host, mode, direct string, logf func(level, msg string)) (queue.PoolSession, error) {
+		v := live()
+		if mode == queue.PoolDirect {
+			return directSession(direct, v.Segments, logf), nil
+		}
+		if !v.PoolEnabled {
+			return nil, fmt.Errorf("%w: it is switched off in settings", queue.ErrPoolOff)
+		}
+		perProxy := max(v.PoolPerProxy, 1)
+		s := &poolSession{mode: mode, direct: direct, perProxy: perProxy, logf: logf}
+		// noneLeased: with direct fallback a job with nothing to lease runs
+		// direct instead of failing.
+		noneLeased := func(err error) (queue.PoolSession, error) {
+			if direct == queue.DirectNever || !errors.Is(err, proxypool.ErrNoProxies) || ctx.Err() != nil {
+				return nil, err
+			}
+			logf("warn", "proxy pool ("+mode+"): "+err.Error()+"; direct is "+direct+", so this job runs direct")
+			return directSession(direct, v.Segments, logf), nil
+		}
 		switch mode {
 		case queue.PoolSingle:
 			ls, err := pool.Lease(ctx, 1, host)
 			if err != nil {
-				return nil, err
+				return noneLeased(err)
 			}
 			s.single = ls[0]
 			s.addSecret(ls[0].URL())
 			// Its pieces still go through a chooser, for the stall timeout, range
 			// checks, credential scoping and per-piece scoring; never topped up,
 			// since the link may be tied to this one proxy's address.
-			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{NoTopUp: true, Logf: s.scrubbedLog})
+			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{NoTopUp: true, PerProxy: perProxy, Logf: s.scrubbedLog})
 			logf("info", "proxy pool (single): resolving and downloading through "+ls[0].Addr())
 		case queue.PoolSpread:
-			ls, err := pool.Lease(ctx, max(cfg.PoolSpread, 1), host)
+			want := max(v.PoolSpread, 1)
+			ls, err := pool.Lease(ctx, want, host)
 			if err != nil {
-				return nil, err
+				return noneLeased(err)
 			}
 			addrs := make([]string, len(ls))
 			for i, l := range ls {
 				addrs[i] = l.Addr()
 				s.addSecret(l.URL())
 			}
-			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{Want: max(cfg.PoolSpread, 1), Logf: s.scrubbedLog})
-			logf("info", "proxy pool (spread): pieces over "+strconv.Itoa(len(ls))+" proxies: "+strings.Join(addrs, ", "))
+			mix := direct == queue.DirectMix
+			s.chooser = pool.NewChooser(ls, host, proxypool.ChooserOptions{Want: want, PerProxy: perProxy, Mix: mix, Logf: s.scrubbedLog})
+			line := "proxy pool (spread): pieces over " + strconv.Itoa(len(ls)) + " proxies: " + strings.Join(addrs, ", ")
+			if mix {
+				line += ", and the direct connection (direct: mix)"
+			}
+			logf("info", line)
 		default:
 			return nil, errors.New("unknown pool mode " + mode)
 		}
+		s.pieces = s.chooser
 		return s, nil
 	}
 }
@@ -191,6 +224,20 @@ func errText(err error) string {
 
 // isIPBound: a spread download refused as IP-bound (queue falls back to single).
 func isIPBound(err error) bool { return errors.Is(err, media.ErrIPBound) }
+
+// isProxyFailure: a single-mode failure the pool proxy explains: nothing left
+// to carry the pieces, or a connection failure that is not an HTTP answer.
+// With a direct mode other than never the queue then goes direct.
+func isProxyFailure(err error) bool {
+	if errors.Is(err, proxypool.ErrNoProxies) {
+		return true
+	}
+	if ok, status := outcome(err); ok || status != 0 {
+		return false // an HTTP answer, or no verdict (cancel, DRM, no media)
+	}
+	var he *media.HTTPError
+	return !errors.As(err, &he) && looksLikeNetwork(err)
+}
 
 /* --- proxy pool → web ------------------------------------------------ */
 

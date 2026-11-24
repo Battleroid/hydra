@@ -29,6 +29,7 @@ import (
 	"github.com/Battleroid/hls-hydra/internal/proxypool"
 	"github.com/Battleroid/hls-hydra/internal/queue"
 	"github.com/Battleroid/hls-hydra/internal/router"
+	"github.com/Battleroid/hls-hydra/internal/settings"
 	"github.com/Battleroid/hls-hydra/internal/store"
 	"github.com/Battleroid/hls-hydra/internal/web"
 )
@@ -108,34 +109,67 @@ func serve() error {
 	}
 	go eng.Watch(ctx)
 
-	pool, err := proxypool.New(ctx, proxypool.Options{
-		Store: st, Sources: cfg.PoolSources, File: cfg.ProxiesPath(),
-		CheckURL: cfg.PoolCheckURL, CheckInterval: cfg.PoolCheckInterval,
-		Max: cfg.PoolMax, PerProxy: cfg.PoolPerProxy, Log: log.With("pkg", "proxypool"),
+	set, err := settings.New(ctx, settings.Options{
+		Store: st, Getenv: os.Getenv, Pool: cfg.Pool,
+		Logf: func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) },
 	})
 	if err != nil {
-		return fmt.Errorf("proxy pool: %w", err)
+		return fmt.Errorf("settings: %w", err)
 	}
-	pool.Start(ctx)
-	defer pool.Close() // after the queue (defers run in reverse), so leases are back
+	live := set.Get
+	v := live()
+	media.SetBandwidthLimit(v.BandwidthKiB)
+
+	// HYDRA_POOL=off: no pool at all. Rules that ask for one go direct, and
+	// the UI has no Proxies page or pool settings.
+	var pool *proxypool.Pool
+	var opener queue.PoolOpener
+	var proxies web.Proxies
+	if cfg.Pool {
+		pool, err = proxypool.New(ctx, proxypool.Options{
+			Store: st, Sources: cfg.PoolSources, File: cfg.ProxiesPath(),
+			CheckURL: cfg.PoolCheckURL, CheckInterval: v.PoolCheck,
+			Max: v.PoolMax, PerProxy: v.PoolPerProxy, Log: log.With("pkg", "proxypool"),
+		})
+		if err != nil {
+			return fmt.Errorf("proxy pool: %w", err)
+		}
+		pool.SetLive(poolLive(v))
+		pool.Start(ctx)
+		defer pool.Close() // after the queue (defers run in reverse), so leases are back
+		opener, proxies = poolOpener(pool, live), proxiesAdapter{pool}
+	} else {
+		log.Info("proxy pool disabled (HYDRA_POOL=off): rules that ask for it go direct")
+	}
 
 	q := queue.New(queue.Options{
-		Store:       st,
-		Router:      routerAdapter(eng, cfg.PoolDefault),
-		Resolve:     resolverAdapter(cfg, extractHooks()),
-		Download:    downloaderAdapter(cfg),
-		RemoveFile:  lib.Remove,
-		DiscardWork: discardWork(cfg),
-		IsExpired:   isExpired,
-		IsPermanent: isPermanent,
-		Pool:        poolOpener(pool, cfg),
-		IsIPBound:   isIPBound,
-		Concurrency: cfg.Concurrency,
-		PerHost:     cfg.PerHost,
-		MaxAttempts: cfg.MaxAttempts,
-		Quality:     core.Quality{MaxHeight: cfg.MaxHeight},
-		SkipAds:     cfg.SkipAds,
-		Logf:        func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) },
+		Store:          st,
+		Router:         routerAdapter(eng, live),
+		Resolve:        resolverAdapter(cfg, extractHooks()),
+		Download:       downloaderAdapter(cfg, live),
+		RemoveFile:     lib.Remove,
+		DiscardWork:    discardWork(cfg),
+		IsExpired:      isExpired,
+		IsPermanent:    isPermanent,
+		Pool:           opener,
+		IsIPBound:      isIPBound,
+		IsProxyFailure: isProxyFailure,
+		Concurrency:    v.Jobs,
+		PerHost:        v.PerHost,
+		MaxAttempts:    cfg.MaxAttempts,
+		Quality:        core.Quality{MaxHeight: cfg.MaxHeight},
+		SkipAds:        cfg.SkipAds,
+		Logf:           func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) },
+	})
+	// A saved change applies here, before the settings page hears "saved".
+	set.Subscribe(func(old, cur settings.Values) {
+		q.SetLimits(cur.Jobs, cur.PerHost)
+		media.SetBandwidthLimit(cur.BandwidthKiB)
+		if pool != nil {
+			pool.SetLive(poolLive(cur))
+		}
+		log.Info("settings applied", "jobs", cur.Jobs, "perHost", cur.PerHost, "segments", cur.Segments,
+			"bandwidthKiB", cur.BandwidthKiB, "pool", cur.PoolEnabled, "poolDefault", cur.PoolDefault, "direct", cur.PoolDirect)
 	})
 	if err := q.Start(ctx); err != nil {
 		return err
@@ -149,8 +183,9 @@ func serve() error {
 	h, err := web.New(web.Deps{
 		Jobs: q, Rules: eng, Library: lib,
 		Tokens:        tokens{store.NewTokenService(st, cfg.APITokens)},
-		System:        newSystem(cfg, version),
-		Proxies:       proxiesAdapter{pool},
+		System:        newSystem(cfg, live, version),
+		Proxies:       proxies,
+		Settings:      settingsAdapter{m: set, pool: cfg.Pool},
 		AdminPassword: cfg.AdminPassword, SessionKey: cfg.SessionKey,
 		PublicURL: cfg.PublicURL, Userscript: clients.Userscript,
 		TrustedProxies: trusted,

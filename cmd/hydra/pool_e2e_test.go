@@ -56,7 +56,10 @@ type poolE2E struct {
 	fleet []*proxytest.Proxy
 }
 
-func newPoolE2E(t *testing.T, rules string) *poolE2E {
+// poolMod adjusts the pool and config of a newPoolE2E.
+type poolMod func(*proxypool.Options, *config.Config)
+
+func newPoolE2E(t *testing.T, rules string, mods ...poolMod) *poolE2E {
 	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not on PATH")
@@ -83,7 +86,7 @@ func newPoolE2E(t *testing.T, rules string) *poolE2E {
 	root := filepath.Join(dir, "lib")
 	_ = os.MkdirAll(root, 0o755)
 	cfg := config.Config{Library: root, YtDlp: "-", ResolveTimeout: 30 * time.Second, SegmentConc: 4,
-		PoolDefault: "off", PoolSpread: 4, PoolPerProxy: 2}
+		PoolDefault: "off", PoolDirect: "fallback", PoolSpread: 4, PoolPerProxy: 2}
 	rulesPath := filepath.Join(dir, "rules.yaml")
 	if err := os.WriteFile(rulesPath, []byte(rules), 0o644); err != nil {
 		t.Fatal(err)
@@ -97,10 +100,14 @@ func newPoolE2E(t *testing.T, rules string) *poolE2E {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	pool, err := proxypool.New(ctx, proxypool.Options{
+	po := proxypool.Options{
 		Store: st, CheckURL: check.URL + "/generate_204", TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		PerProxy: cfg.PoolPerProxy, Tick: 20 * time.Millisecond, LeaseWait: 10 * time.Second,
-	})
+	}
+	for _, m := range mods {
+		m(&po, &cfg)
+	}
+	pool, err := proxypool.New(ctx, po)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +123,9 @@ func newPoolE2E(t *testing.T, rules string) *poolE2E {
 		time.Sleep(10 * time.Millisecond)
 	}
 	q := queue.New(queue.Options{
-		Store: st, Router: routerAdapter(eng, cfg.PoolDefault), Resolve: resolverAdapter(cfg, extractHooks()),
-		Download: downloaderAdapter(cfg), IsExpired: isExpired, IsPermanent: isPermanent,
-		Pool: poolOpener(pool, cfg), IsIPBound: isIPBound,
+		Store: st, Router: routerAdapter(eng, fixedLive(cfg)), Resolve: resolverAdapter(cfg, extractHooks()),
+		Download: downloaderAdapter(cfg, fixedLive(cfg)), IsExpired: isExpired, IsPermanent: isPermanent,
+		Pool: poolOpener(pool, fixedLive(cfg)), IsIPBound: isIPBound, IsProxyFailure: isProxyFailure,
 		Backoff: []time.Duration{50 * time.Millisecond}, MaxAttempts: 2,
 	})
 	if err := q.Start(context.Background()); err != nil {

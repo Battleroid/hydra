@@ -18,6 +18,7 @@ import (
 	"github.com/Battleroid/hls-hydra/internal/media"
 	"github.com/Battleroid/hls-hydra/internal/queue"
 	"github.com/Battleroid/hls-hydra/internal/router"
+	"github.com/Battleroid/hls-hydra/internal/settings"
 	"github.com/Battleroid/hls-hydra/internal/store"
 	"github.com/Battleroid/hls-hydra/internal/web"
 )
@@ -27,24 +28,58 @@ import (
 
 /* --- router → queue ------------------------------------------------- */
 
-// routerAdapter applies the global pool default (HYDRA_POOL_DEFAULT) to rules
-// without a pool: key. A rule with its own proxy: keeps it under a default of
-// single (single would replace that proxy for everything); under a default of
-// spread it resolves through its proxy and spreads only the pieces.
-func routerAdapter(eng *router.Engine, poolDefault string) queue.Router {
+// liveFunc returns the live runtime settings: settings.Manager.Get in the
+// server, a fixed set in tests. The adapters call it per job, so a change on
+// the settings page applies to the next job without a restart.
+type liveFunc func() settings.Values
+
+// fixedLive is the settings a config implies, for tests and tools.
+func fixedLive(cfg config.Config) liveFunc {
+	v := settings.Defaults()
+	v.Jobs, v.PerHost = max(cfg.Concurrency, 1), max(cfg.PerHost, 1)
+	v.Segments, v.BandwidthKiB = max(cfg.SegmentConc, 1), cfg.BandwidthKiB
+	if cfg.PoolDefault != "" {
+		v.PoolDefault = cfg.PoolDefault
+	}
+	if cfg.PoolDirect != "" {
+		v.PoolDirect = cfg.PoolDirect
+	} else {
+		v.PoolDirect = settings.DirectNever // a zero config keeps the old behaviour
+	}
+	if cfg.PoolSpread > 0 {
+		v.PoolSpread = cfg.PoolSpread
+	}
+	if cfg.PoolPerProxy > 0 {
+		v.PoolPerProxy = cfg.PoolPerProxy
+	}
+	return func() settings.Values { return v }
+}
+
+// routerAdapter applies the global pool default (the pool.default setting,
+// HYDRA_POOL_DEFAULT) to rules without a pool: key, and the direct setting to
+// rules without a direct: key. A rule with its own proxy: keeps it under a
+// default of single (single would replace that proxy for everything); under
+// a default of spread it resolves through its proxy and spreads only the
+// pieces.
+func routerAdapter(eng *router.Engine, live liveFunc) queue.Router {
 	return func(u *url.URL, title string, vars map[string]string) (*queue.Route, error) {
 		m, err := eng.Match(u, title, vars)
 		if err != nil {
 			return nil, err
 		}
+		v := live()
 		pool := m.Pool
 		if pool == "" {
-			pool = poolDefault
+			pool = v.PoolDefault
 			if m.Proxy != "" && pool == router.PoolSingle {
 				pool = router.PoolOff
 			}
 		}
-		r := &queue.Route{Rule: m.Rule, Proxy: m.Proxy, Pool: pool, Overwrite: m.Overwrite}
+		direct := m.Direct
+		if direct == "" {
+			direct = v.PoolDirect
+		}
+		r := &queue.Route{Rule: m.Rule, Proxy: m.Proxy, Pool: pool, Direct: direct, Overwrite: m.Overwrite}
 		if m.Quality != (core.Quality{}) {
 			q := m.Quality
 			r.Quality = &q
@@ -139,7 +174,7 @@ func (d *download) Resume() { d.j.Resume() }
 // smaller than one 4 MiB part). 0 = automatic.
 var spreadPieceSize int64
 
-func downloaderAdapter(cfg config.Config) queue.Downloader {
+func downloaderAdapter(cfg config.Config, live liveFunc) queue.Downloader {
 	return func(id string, in queue.DownloadInput, sink queue.Sink) queue.Download {
 		r := in.Resolved
 		rel := in.RelPath
@@ -159,7 +194,7 @@ func downloaderAdapter(cfg config.Config) queue.Downloader {
 			OutputDir: filepath.Join(cfg.Library, filepath.FromSlash(path.Dir(rel))),
 			Filename:  stem, Ext: ext, Overwrite: in.Overwrite, Title: r.Title,
 			Proxy:              proxy,
-			SegmentConcurrency: cfg.SegmentConc,
+			SegmentConcurrency: live().Segments,
 			SkipAds:            in.SkipAds,
 			EmbedSubtitles:     true,
 			Duration:           r.Duration,
@@ -167,9 +202,13 @@ func downloaderAdapter(cfg config.Config) queue.Downloader {
 		d := &download{root: cfg.Library}
 		if ps, ok := in.Pool.(*poolSession); ok {
 			// Pieces go over the leased proxies: several (spread) or the one
-			// that also carries the manifests (single, via spec.Proxy).
-			spec.Pieces = ps.chooser
+			// that also carries the manifests (single, via spec.Proxy), or
+			// over the job's own route (a direct session).
+			spec.Pieces = ps.pieces
 			spec.PieceSize = spreadPieceSize
+			// Spread: what the proxies cannot carry goes direct. Single
+			// leaves the pool as a whole instead (the queue re-resolves).
+			spec.DirectFallback = ps.mode == queue.PoolSpread && ps.direct != queue.DirectNever
 			if ps.single != nil {
 				spec.SegmentConcurrency = min(max(spec.SegmentConcurrency, 1), ps.perProxy)
 				d.pool = ps
@@ -230,12 +269,13 @@ func (t tokens) Check(ctx context.Context, plain string) (web.Token, error) {
 
 type system struct {
 	cfg     config.Config
+	live    liveFunc
 	version string
 	ytdlp   string
 }
 
-func newSystem(cfg config.Config, version string) *system {
-	s := &system{cfg: cfg, version: version}
+func newSystem(cfg config.Config, live liveFunc, version string) *system {
+	s := &system{cfg: cfg, live: live, version: version}
 	if bin := cfg.YtDlp; bin != "-" {
 		if bin == "" {
 			bin = "yt-dlp"
@@ -252,7 +292,7 @@ func newSystem(cfg config.Config, version string) *system {
 func (s *system) Info(ctx context.Context) web.SystemInfo {
 	info := web.SystemInfo{
 		Version: s.version, FFmpeg: media.FFmpegVersion(), YtDlp: s.ytdlp, Proxy: redactProxy(s.cfg.Proxy),
-		LibraryRoot: s.cfg.Library, Concurrency: s.cfg.Concurrency, PerHost: s.cfg.PerHost, PublicURL: s.cfg.PublicURL,
+		LibraryRoot: s.cfg.Library, Concurrency: s.live().Jobs, PerHost: s.live().PerHost, PublicURL: s.cfg.PublicURL,
 	}
 	if s.cfg.BrowserURL != "" {
 		info.Browser = browserStatus(ctx, s.cfg.BrowserURL)
