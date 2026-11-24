@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hls-hydra/internal/router"
 	"github.com/Battleroid/hls-hydra/internal/web"
 	"github.com/Battleroid/hls-hydra/internal/web/webtest"
 )
@@ -35,6 +36,11 @@ func main() {
 	flag.Parse()
 
 	d, jobs, lib := webtest.Deps()
+	if eng, err := realRules(); err != nil {
+		log.Printf("webdemo: using the toy rule engine (%v)", err)
+	} else {
+		d.Rules = eng // the real router, on the example rule file
+	}
 	d.AdminPassword = *password
 	d.PublicURL = *public
 	if d.PublicURL == "" {
@@ -220,4 +226,23 @@ func makeClip() []byte {
 		return nil
 	}
 	return b
+}
+
+// realRules serves the rules page from the real router, on a copy of
+// deploy/rules.example.yaml (run from the repository root), so the guidance
+// and the test panel behave as they do in the server.
+func realRules() (*router.Engine, error) {
+	src, err := os.ReadFile(filepath.Join("deploy", "rules.example.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "webdemo-rules")
+	if err != nil {
+		return nil, err
+	}
+	p := filepath.Join(dir, "rules.yaml")
+	if err := os.WriteFile(p, src, 0o600); err != nil {
+		return nil, err
+	}
+	return router.NewEngine(p)
 }
