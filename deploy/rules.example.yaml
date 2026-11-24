@@ -1,0 +1,89 @@
+# hls-hydra routing rules -> mount at /config/rules.yaml
+#
+# For every download the FIRST rule whose `match` holds wins. A rule's `dest`
+# is a Go text/template that renders the path (relative to `root`) the file is
+# saved to. Edit this file or use the Rules page in the UI (it dry-runs a URL
+# against unsaved text); changes are picked up within ~2 seconds, and a broken
+# edit is ignored (the last good rules stay live and the error is shown).
+#
+# The last rule must have no `match`: it is the default and catches the rest.
+
+# Library root inside the container. The HYDRA_LIBRARY env var overrides it.
+root: /downloads
+
+defaults:
+  # What to do when the destination already exists: rename (add " (2)"),
+  # overwrite, or skip. Rules and individual requests may override it.
+  overwrite: rename
+
+# ---- match keys (all optional; all that are present must match) ------------
+#   host:  glob or list of globs. "*.x.com" matches x.com AND any subdomain.
+#   path:  Go regexp on the URL path.     (named groups become variables)
+#   url:   Go regexp on the whole page URL.
+#   title: Go regexp on the page title the client sent.
+#
+# ---- variables available in `dest` ------------------------------------------
+#   {{ .host }}      page host, lower-case, no port    (en.example.com)
+#   {{ .domain }}    registrable domain (eTLD+1)       (example.com)
+#   {{ .path }} {{ .url }} {{ .title }}
+#   {{ .query.v }}   a query-string value (first one)  (?v=abc -> abc)
+#   {{ .id }}        a capture named "id", else the last run of 4+ digits in the path
+#   {{ .ext }}       output extension without dot, from extraction (mp4, mkv...)
+#   {{ .width }} {{ .height }} {{ .duration }} {{ .kind }} (hls|dash|direct)
+#   {{ .rule }}      name of the matching rule   {{ .job }}  job id
+#   anything the client sent in its `vars{}`, and every named regexp capture.
+# Missing variables render as an empty string.
+#
+# ---- functions ---------------------------------------------------------------
+#   lower upper title(capitalise words) slug trim  ("trim s" or "trim cutset s")
+#   replace old new s     reReplace regexp repl s     trunc n s (characters)
+#   default fallback s    first a b c (first non-empty)   pad 3 s ("7" -> "007")
+#   now                   date "2006-01" t  (Go time layout)
+# Values pipe in last:  {{ .title | default .id | trunc 120 }}
+#
+# ---- safety --------------------------------------------------------------------
+# Whatever a template (or a variable's value) produces is split on "/" and each
+# piece is cleaned: control characters and <>:"|?*\ are dropped, leading and
+# trailing dots/spaces trimmed, Windows device names (CON, NUL...) prefixed
+# with "_", long names cut at 200 bytes. A ".." segment refuses the job.
+# The extension is appended automatically unless the last segment already ends
+# with it; an empty filename falls back to the job id.
+
+rules:
+  # 1. Capture the slug and id from the path, then prettify the slug.
+  #    jane-doe--john-roe---a-sample-video---48213.html
+  #      -> videos/example/Jane Doe & John Roe A Sample Video [48213].mp4
+  #    "---" separates the title from the id's noise, "--" means " & ".
+  - name: videos
+    match:
+      host: "*.example.com"
+      path: '^/videos/(?P<slug>.+?)---(?P<id>\d+)\.html$'
+    dest: 'videos/example/{{ .slug | replace "---" " " | replace "--" " & " | replace "-" " " | title }} [{{ .id }}].{{ .ext }}'
+    # Optional per-rule outbound proxy for everything this job fetches
+    # (socks5, socks5h, http, https). Handy for a VPN sidecar.
+    proxy: socks5://vpn:1080
+    # Optional: never pick a variant taller than this.
+    quality: { maxHeight: 1080 }
+    # Optional: don't re-download what you already have.
+    overwrite: skip
+
+  # 2. Use a capture from the PAGE TITLE: "Some Show - 07" ->
+  #    shows/some-show/Some Show S01E07.mp4. Several hosts are fine.
+  - name: episodes
+    match:
+      host: [example.org, "*.example.net"]
+      title: '^(?P<show>.+?)\s+-\s+(?P<ep>\d+)$'
+    dest: 'shows/{{ .show | slug }}/{{ .show | trim }} E{{ .ep | pad 2 }}.{{ .ext }}'
+
+  # 3. Route on a value the CLIENT sends. A userscript or API call can pass
+  #    vars: { "collection": "lectures" } alongside the page URL; with none
+  #    it falls back to "inbox". The same mechanism works for any variable.
+  - name: courses
+    match:
+      host: "*.coursehost.test"
+    dest: '{{ .collection | default "inbox" }}/{{ .title | default .id }}.{{ .ext }}'
+
+  # 4. Default: by domain and month, named by title (or id, or job id).
+  #    news.example.com, Nov 2026 -> example.com/2026-11/Some Title.mp4
+  - name: default
+    dest: '{{ .domain }}/{{ now | date "2006-01" }}/{{ .title | default .id | trunc 120 }}.{{ .ext }}'
