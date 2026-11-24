@@ -2,9 +2,11 @@ package media
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -114,7 +116,53 @@ func NewHTTPClient(proxy string) (*http.Client, error) {
 		return nil, err
 	}
 	jar, _ := cookiejar.New(nil)
-	return &http.Client{Transport: transport, Jar: jar}, nil
+	return &http.Client{Transport: transport, Jar: jar, CheckRedirect: keepBrowserHeaders}, nil
+}
+
+// redirectKeep are the headers carried onto every redirect hop, whatever the
+// host: CDNs check Referer/Origin/User-Agent on the edge a manifest redirects
+// to as well.
+var redirectKeep = []string{"Referer", "Origin", "User-Agent"}
+
+// redirectCreds follow net/http's domain rule: only to the original host or
+// its subdomains. net/http also drops them for the rest of the chain once one
+// hop leaves that domain, so a token bounce (site -> sso -> site) arrives
+// without the cookie; they are put back whenever a hop is on the original
+// domain again.
+var redirectCreds = []string{"Cookie", "Authorization"}
+
+// origHeadersKey carries the fetcher's own headers into CheckRedirect, so the
+// restored values are the caller's and not ones the cookie jar appended.
+type origHeadersKey struct{}
+
+func keepBrowserHeaders(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	first := via[0]
+	orig, ok := req.Context().Value(origHeadersKey{}).(http.Header)
+	if !ok {
+		orig = first.Header
+	}
+	for _, h := range redirectKeep {
+		if v := orig.Get(h); v != "" {
+			req.Header.Set(h, v)
+		}
+	}
+	if sameDomain(first.URL.Hostname(), req.URL.Hostname()) {
+		for _, h := range redirectCreds {
+			if v := orig.Get(h); v != "" && req.Header.Get(h) == "" {
+				req.Header.Set(h, v)
+			}
+		}
+	}
+	return nil
+}
+
+// sameDomain reports whether dest is host or one of its subdomains.
+func sameDomain(host, dest string) bool {
+	host, dest = strings.ToLower(host), strings.ToLower(dest)
+	return dest == host || (net.ParseIP(dest) == nil && strings.HasSuffix(dest, "."+host))
 }
 
 /* ------------------------------------------------------------------ */
@@ -172,6 +220,7 @@ func (f *fetcher) request(ctx context.Context, method, url, byteRange string) (*
 	if f.headers.Authorization != "" {
 		h.Set("Authorization", f.headers.Authorization)
 	}
+	ctx = context.WithValue(ctx, origHeadersKey{}, h.Clone())
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, err

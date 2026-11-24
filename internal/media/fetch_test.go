@@ -3,7 +3,9 @@ package media
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -130,6 +132,69 @@ func TestHTMLSegmentRejected(t *testing.T) {
 // host (also https -> http). Cookie and Authorization only go to the original
 // domain, and come back when a bounce (site -> sso -> site) returns to it;
 // net/http drops them for the rest of the chain after the first foreign hop.
+func TestRedirectKeepsBrowserHeaders(t *testing.T) {
+	type seen struct{ referer, origin, ua, cookie, auth string }
+	var mu sync.Mutex
+	got := map[string]seen{}
+	var plainPort string
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.Host)
+		mu.Lock()
+		got[host+r.URL.Path] = seen{r.Referer(), r.Header.Get("Origin"), r.UserAgent(), r.Header.Get("Cookie"), r.Header.Get("Authorization")}
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "http://sso.test:"+plainPort+"/bounce", http.StatusFound)
+		case "/bounce":
+			http.Redirect(w, r, "http://cdn.site.test:"+plainPort+"/final", http.StatusFound)
+		default:
+			_, _ = fmt.Fprint(w, "#EXTM3U\n")
+		}
+	}))
+	defer plain.Close()
+	plainPort = portOf(plain)
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://cdn.site.test:"+plainPort+"/insecure", http.StatusFound)
+	}))
+	defer secure.Close()
+
+	h := core.Headers{Referer: "https://site.test/watch/1", Origin: "https://site.test", UserAgent: "hydra-test/1",
+		Cookie: "sid=abc", Authorization: "Bearer t"}
+	f, err := newFetcher(h, 0, time.Millisecond, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapTestHosts(f)
+	f.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test server
+
+	for _, u := range []string{
+		"http://cdn.site.test:" + plainPort + "/start",
+		"https://cdn.site.test:" + portOf(secure) + "/m.m3u8",
+	} {
+		if _, _, err := f.text(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, k := range []string{"cdn.site.test/start", "sso.test/bounce", "cdn.site.test/final", "cdn.site.test/insecure"} {
+		s, ok := got[k]
+		if !ok {
+			t.Fatalf("no request for %s", k)
+		}
+		if s.referer != h.Referer || s.origin != h.Origin || s.ua != h.UserAgent {
+			t.Errorf("%s lost browser headers: %+v", k, s)
+		}
+		wantCreds := k != "sso.test/bounce"
+		if hasCreds := s.cookie == "sid=abc" && s.auth == "Bearer t"; hasCreds != wantCreds {
+			t.Errorf("%s: cookie=%q auth=%q, want credentials=%v", k, s.cookie, s.auth, wantCreds)
+		}
+		if k == "sso.test/bounce" && (s.cookie != "" || s.auth != "") {
+			t.Errorf("credentials leaked to another domain: %+v", s)
+		}
+	}
+}
+
 // Bug 3: a stalled segment must not let every later one pile up in memory.
 func TestOrderedWriterWindowIsBounded(t *testing.T) {
 	const n, conc = 40, 2
