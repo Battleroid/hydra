@@ -8,7 +8,7 @@
       <li><a href="#userscript">Userscript</a></li>
       <li><a href="#system">System</a></li>
     </ul>
-    <div class="pb-settings__main">
+    <div class="pb-settings__main app-settings-main">
       <section id="tokens">
         <h2>API tokens</h2>
         <p>Clients such as the userscript send a token as <span class="pb-code-inline">Authorization: Bearer</span>. A token is shown once, when you create it.</p>
@@ -40,7 +40,7 @@
         <p>Adds a button to video pages that sends the page, and the media the page loaded, to this server.</p>
         <ol class="app-steps">
           <li>Install a userscript manager such as Violentmonkey or Tampermonkey.</li>
-          <li>Open <a class="pb-link pb-mono" href="{{$d.UserscriptURL}}">{{$d.UserscriptURL}}</a> and confirm the install.</li>
+          <li>Open <a class="pb-link pb-mono app-url" href="{{$d.UserscriptURL}}">{{$d.UserscriptURL}}</a> and confirm the install.</li>
           <li>Paste an API token from above when the script asks for one.</li>
         </ol>
         <p><a class="pb-btn pb-btn--primary" href="{{$d.UserscriptURL}}">{{template "pb.icon" "download"}}Install userscript</a></p>

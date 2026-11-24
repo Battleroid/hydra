@@ -65,11 +65,11 @@ div open after the listed actions; put the extra markup next, then
   {{template "page.head.close"}}
 */}}
 {{define "page.head"}}{{template "page.head.top" .}}
-{{if .actions}}<div class="pb-pagehead__actions">{{range .actions}}{{if .}}{{template "page.action" .}}{{end}}{{end}}</div>{{end}}
+{{if .actions}}<div class="pb-pagehead__actions{{if not .crumbs}} app-head-actions{{end}}">{{range .actions}}{{if .}}{{template "page.action" .}}{{end}}{{end}}</div>{{end}}
 </header>{{end}}
 
 {{define "page.head.open"}}{{template "page.head.top" .}}
-<div class="pb-pagehead__actions">{{range .actions}}{{if .}}{{template "page.action" .}}{{end}}{{end}}{{end}}
+<div class="pb-pagehead__actions{{if not .crumbs}} app-head-actions{{end}}">{{range .actions}}{{if .}}{{template "page.action" .}}{{end}}{{end}}{{end}}
 
 {{define "page.head.close"}}</div>
 </header>{{end}}

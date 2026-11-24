@@ -13,7 +13,7 @@ with it); "queue.stats" is the tiles and the storage bar.
   <div class="pb-tablewrap" data-bulkscope>
     <form class="app-filter" id="jobs-filter" action="/" method="get" role="search"
       hx-get="/" hx-target="#jobs-results" hx-push-url="true" hx-trigger="submit" hx-sync="this:replace">
-      <div class="pb-toolbar">
+      <div class="pb-toolbar app-toolbar-wrap">
         <div class="pb-qf app-grow" data-qf data-value="{{$d.Q}}">
           <div class="pb-qf__box">{{template "pb.icon" "filter"}}<input placeholder="status:failed host:example.com words" aria-label="Filter downloads" autocomplete="off" spellcheck="false"></div>
           <ul class="pb-qf__menu" hidden></ul>
@@ -58,10 +58,10 @@ with it); "queue.stats" is the tiles and the storage bar.
 {{/* The tiles and the storage bar. Call with a statsData. */}}
 {{define "queue.stats"}}<div class="app-stats" id="queue-stats">
   <div class="pb-tiles app-tiles">
-    <div class="pb-tile"><span class="pb-tile__label">queued</span><span class="pb-tile__value" data-stat="queued">{{.Stats.Queued}}</span></div>
-    <div class="pb-tile pb-tile--accent"><span class="pb-tile__label">active</span><span class="pb-tile__value" data-stat="active">{{.Stats.Active}}</span><span class="pb-tile__delta">{{rate .Stats.SpeedBps}}</span></div>
-    <div class="pb-tile"><span class="pb-tile__label">done</span><span class="pb-tile__value" data-stat="done">{{.Stats.Done}}</span><span class="pb-tile__delta">{{bytes .Stats.BytesToday}} today</span></div>
-    <div class="pb-tile{{if .Stats.Failed}} pb-tile--red{{end}}"><span class="pb-tile__label">failed</span><span class="pb-tile__value" data-stat="failed">{{.Stats.Failed}}</span></div>
+    <div class="pb-tile app-tile"><span class="pb-tile__label">queued</span><span class="pb-tile__value" data-stat="queued">{{.Stats.Queued}}</span></div>
+    <div class="pb-tile pb-tile--accent app-tile"><span class="pb-tile__label">active</span><span class="pb-tile__value" data-stat="active">{{.Stats.Active}}</span><span class="pb-tile__delta">{{rate .Stats.SpeedBps}}</span></div>
+    <div class="pb-tile app-tile"><span class="pb-tile__label">done</span><span class="pb-tile__value" data-stat="done">{{.Stats.Done}}</span><span class="pb-tile__delta">{{bytes .Stats.BytesToday}} today</span></div>
+    <div class="pb-tile app-tile{{if .Stats.Failed}} pb-tile--red{{end}}"><span class="pb-tile__label">failed</span><span class="pb-tile__value" data-stat="failed">{{.Stats.Failed}}</span></div>
   </div>
   {{if not .UsageErr}}{{if gt .Total 0}}<div class="pb-storage app-storage" data-storage>
     <div class="pb-storage__head"><span class="pb-storage__name">library</span>{{if .UsageSeverity}}<span class="pb-badge" data-status="{{.UsageSeverity}}"><span class="pb-icon" aria-hidden="true"></span>{{pct .UsedPct}}% full</span>{{end}}<span class="pb-storage__total"><b>{{bytes .Used}}</b> used · {{bytes .Free}} free</span></div>
@@ -82,7 +82,7 @@ with it); "queue.stats" is the tiles and the storage bar.
   <table class="pb-table pb-table--compact app-jobs">
     <thead><tr>
       <th class="pb-cell-check"><input type="checkbox" class="pb-check" aria-label="Select all on this page" data-check-all></th>
-      <th>Title</th><th class="app-hide-lg">Host</th><th>Status</th><th class="app-hide-xs">Progress</th><th class="app-hide-lg">Destination</th><th class="app-hide-sm">Added</th>
+      <th>Title</th><th class="app-hide-lg">Host</th><th class="app-hide-xs">Status</th><th class="app-hide-xs">Progress</th><th class="app-hide-lg">Destination</th><th class="app-hide-sm">Added</th>
       <th class="pb-cell-actions"><span class="pb-sr">Actions</span></th>
     </tr></thead>
     <tbody>
@@ -102,9 +102,9 @@ with it); "queue.stats" is the tiles and the storage bar.
   <td class="app-cell-fill"><a class="pb-link pb-link--quiet pb-table__name pb-truncate" href="/jobs/{{.ID}}" title="{{.Title}}">{{.Title}}</a>
     <span class="pb-mono app-sub app-show-lg pb-truncate" title="{{.DestPath}}">{{.Host}}{{with .DestPath}} · {{.}}{{end}}</span>
     {{if .Error}}<span class="app-sub app-err pb-truncate" title="{{.Error}}">{{.Error}}</span>{{end}}
-    <span class="app-show-xs">{{template "jobs.progress" .}}</span></td>
+    <span class="app-show-xs"><span class="app-xs-meta">{{template "pb.badge" (dict "status" .Tone "text" .StatusWord)}}{{if or .Active .Size .CanResume}}{{template "jobs.progress" .}}{{end}}</span></span></td>
   <td class="pb-mono app-nowrap app-hide-lg">{{.Host}}</td>
-  <td class="app-nowrap" data-col="status">{{template "pb.badge" (dict "status" .Tone "text" .StatusWord)}}{{if .Hidden}} <span class="pb-mono app-sub">hidden</span>{{end}}</td>
+  <td class="app-nowrap app-hide-xs" data-col="status">{{template "pb.badge" (dict "status" .Tone "text" .StatusWord)}}{{if .Hidden}} <span class="pb-mono app-sub">hidden</span>{{end}}</td>
   <td class="app-hide-xs app-prog-cell">{{template "jobs.progress" .}}</td>
   <td class="pb-mono app-hide-lg app-dest"><span class="pb-truncate" title="{{.DestPath}}">{{or .DestPath "—"}}</span></td>
   <td class="pb-mono app-nowrap app-hide-sm">{{template "pb.time" .CreatedAt}}</td>

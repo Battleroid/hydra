@@ -206,6 +206,15 @@ func (s *Server) jobPartsFragment(w http.ResponseWriter, r *http.Request) {
 	s.renderParts(w, r, r.PathValue("id"))
 }
 
+func (s *Server) jobInfoFragment(w http.ResponseWriter, r *http.Request) {
+	d, err := s.jobDetail(r, r.PathValue("id"))
+	if err != nil {
+		s.pageErr(w, r, err)
+		return
+	}
+	s.rd.Fragment(w, r, http.StatusOK, "jobs/detail", "job.info", Page{Data: jobPage{jobDetail: d}})
+}
+
 func (s *Server) jobPlayerFragment(w http.ResponseWriter, r *http.Request) {
 	d, err := s.jobDetail(r, r.PathValue("id"))
 	if err != nil {

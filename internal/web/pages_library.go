@@ -181,18 +181,19 @@ func (s *Server) serveRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	ext := strings.ToLower(path.Ext(name))
 	h := w.Header()
-	h.Set("Content-Security-Policy", rawCSP)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-site")
 	h.Set("Cache-Control", "private, no-cache")
 	ct, inline := inlineTypes[ext]
 	if !inline {
 		ct, inline = imageExt[ext]
 	}
+	h.Set("Content-Security-Policy", rawInlineCSP)
 	if !inline || r.URL.Query().Get("dl") == "1" {
 		if !inline {
 			ct = "application/octet-stream"
 		}
+		h.Set("Content-Security-Policy", rawAttachmentCSP)
 		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	}
 	h.Set("Content-Type", ct)

@@ -277,7 +277,7 @@ func TestJobDetailPage(t *testing.T) {
 		t.Errorf("unknown job: %d", res.StatusCode)
 	}
 	// The pieces the live page swaps.
-	for _, p := range []string{"/jobs/done1/parts", "/jobs/done1/player", "/jobs/done1/row"} {
+	for _, p := range []string{"/jobs/done1/parts", "/jobs/done1/info", "/jobs/done1/player", "/jobs/done1/row"} {
 		res, frag := e.get(p, nil)
 		if res.StatusCode != 200 || strings.Contains(frag, "<html") {
 			t.Errorf("%s: %d", p, res.StatusCode)
@@ -385,8 +385,8 @@ func TestLibraryRaw(t *testing.T) {
 	if res.Header.Get("Content-Type") != "video/mp4" || res.Header.Get("Accept-Ranges") != "bytes" {
 		t.Errorf("headers: %v", res.Header)
 	}
-	if res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(res.Header.Get("Content-Security-Policy"), "sandbox") {
-		t.Errorf("served user content needs nosniff and a sandbox CSP: %v", res.Header)
+	if res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") || strings.Contains(res.Header.Get("Content-Security-Policy"), "script-src") {
+		t.Errorf("served user content needs nosniff and its own locked-down CSP: %v", res.Header)
 	}
 	res, body = e.get("/library/raw/Inbox/Sample%20done.mp4", nil)
 	if res.StatusCode != 200 || body != "0123456789abcdefghij" || res.Header.Get("Content-Disposition") != "" {
@@ -398,6 +398,9 @@ func TestLibraryRaw(t *testing.T) {
 	}
 	// Anything that is not media is a download, whatever it says it is: an HTML file must never render on this origin.
 	res, _ = e.get("/library/raw/Inbox/notes.html", nil)
+	if !strings.HasPrefix(res.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("a download must also be sandboxed: %q", res.Header.Get("Content-Security-Policy"))
+	}
 	if res.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
 		t.Errorf("html file: type=%q cd=%q", res.Header.Get("Content-Type"), res.Header.Get("Content-Disposition"))
 	}

@@ -1,7 +1,8 @@
 // The job detail page, live. Events for this job only (events.js):
 //   progress  the header's bar and numbers update in place
-//   job       the header and info panels are re-fetched (/jobs/{id}/parts); the
-//             player is re-fetched when the job becomes done or stops being done
+//   job       the header (/jobs/{id}/parts) and the info panels (/jobs/{id}/info)
+//             are re-fetched; the player is re-fetched when the job becomes done
+//             or stops being done
 //   log       the line is appended to the LogViewer (el.pbAppend)
 //   removed   the job is gone: back to the queue
 //   resync    reload the page, so no log line is missed
@@ -29,7 +30,10 @@ async function reloadParts() {
   busy = true;
   try {
     const before = status();
-    await load(`/jobs/${encodeURIComponent(id)}/parts`, parts());
+    await Promise.all([
+      load(`/jobs/${encodeURIComponent(id)}/parts`, parts()),
+      load(`/jobs/${encodeURIComponent(id)}/info`, document.getElementById("job-info")),
+    ]);
     const after = status();
     if ((before === "done") !== (after === "done")) {
       await load(`/jobs/${encodeURIComponent(id)}/player`, document.getElementById("job-player"));
@@ -39,8 +43,10 @@ async function reloadParts() {
   if (again) { again = false; reloadParts(); }
 }
 document.addEventListener("hydra:partsswap", () => {
-  // A header action replaced the parts; the player may need to follow.
-  load(`/jobs/${encodeURIComponent(id)}/player`, document.getElementById("job-player")).catch(() => {});
+  // A header action replaced the header; the panels and the player follow.
+  for (const [part, el] of [["info", "job-info"], ["player", "job-player"]]) {
+    load(`/jobs/${encodeURIComponent(id)}/${part}`, document.getElementById(el)).catch(() => {});
+  }
 });
 
 if (id) {

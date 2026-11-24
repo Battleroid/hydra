@@ -1,12 +1,13 @@
 {{/*
 Job detail. "content" is the page; "job.parts" (header, progress, info) is
-what job actions and job events swap into #job-parts; "job.player" fills
-#job-player. The log viewer lives outside both so live lines are never lost.
+what job actions and job events swap into #job-parts; "job.info" (the panels)
+and "job.player" fill #job-info and #job-player. The log viewer lives outside both so live lines are never lost.
 */}}
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-job data-id="{{$d.Row.ID}}">
   <div class="app-page" id="job-parts">{{template "job.parts" $d}}</div>
   <div id="job-player">{{template "job.player" $d}}</div>
+  <div class="app-page" id="job-info">{{template "job.info" $d}}</div>
   <section class="pb-dash__panel app-panel" aria-labelledby="logs-title">
     <div class="pb-dash__head"><h3 id="logs-title">Log</h3><span class="pb-mono app-sub">UTC</span></div>
     <div class="pb-log" data-log data-max="1000">
@@ -63,6 +64,10 @@ what job actions and job events swap into #job-parts; "job.player" fills
 </div>
 {{end}}
 
+{{end}}
+
+{{/* The panels under the header and the player. */}}
+{{define "job.info"}}{{$d := .}}{{$r := $d.Row}}
 <div class="pb-dash">
   <section class="pb-dash__panel" data-span="6" aria-labelledby="resolved-title">
     <div class="pb-dash__head"><h3 id="resolved-title">Resolved</h3></div>
@@ -116,7 +121,7 @@ what job actions and job events swap into #job-parts; "job.player" fills
     <ol class="pb-timeline">
       {{range $d.Attempts}}{{with .Day}}<li class="pb-timeline__day">{{.}}</li>{{end}}
       <li class="pb-event" data-status="{{.Status}}"><span class="pb-event__mark"><span class="pb-icon pb-icon--status-{{.Status}}" aria-hidden="true"></span></span><p class="pb-event__title"><b>Attempt {{.N}}</b>{{with .Resolver}} via {{.}}{{end}}{{if eq .Status "info"}} is running{{else if eq .Status "down"}} failed{{else}} finished{{end}}</p><time class="pb-event__time" datetime="{{iso .StartedAt}}">{{clock .StartedAt}}</time>
-        {{if or .Error .MediaURL .Took}}<p class="pb-event__body">{{if .Took}}took {{.Took}}{{end}}{{with .MediaURL}} · <span class="pb-mono" title="{{.}}">{{truncmid . 60}}</span>{{end}}{{with .Error}}<br>{{.}}{{end}}</p>{{end}}</li>
+        {{if or .Error .MediaURL .Took}}<p class="pb-event__body">{{if .Took}}took {{.Took}}{{end}}{{with .MediaURL}} · <span class="pb-mono app-url" title="{{.}}">{{truncmid . 60}}</span>{{end}}{{with .Error}}<br>{{.}}{{end}}</p>{{end}}</li>
       {{end}}
     </ol>
   </section>
@@ -134,7 +139,7 @@ what job actions and job events swap into #job-parts; "job.player" fills
     <audio src="{{$p.URL}}" preload="metadata"></audio>
   </figure>
   {{else}}
-  <figure class="pb-player app-player" data-player aria-label="{{$p.Name}}"{{if $p.Duration}} data-duration="{{$p.Duration}}"{{end}}>
+  <figure class="pb-player app-player" data-player data-vars="--pb-player-max-h:60vh" aria-label="{{$p.Name}}"{{if $p.Duration}} data-duration="{{$p.Duration}}"{{end}}>
     <video src="{{$p.URL}}" preload="metadata" playsinline></video>
   </figure>
   {{end}}

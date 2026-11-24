@@ -11,10 +11,17 @@ import (
 // data-vars / data-value hooks (set from script, which the CSSOM allows).
 const appCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-// rawCSP covers files served from the library. sandbox gives the response an
-// opaque origin, so even an HTML file somebody downloaded cannot run script
-// or read cookies if it is opened directly.
-const rawCSP = "sandbox; default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'"
+// Files served from the library get one of two policies. Media the players
+// show (an allowlist of extensions, served with their exact type and nosniff)
+// is inline and cannot run script. Everything else is sent as an attachment
+// with a sandbox policy as well, so even an HTML file somebody downloaded cannot
+// run script or read cookies if it is opened directly. (Inline media is not
+// sandboxed: a sandboxed media document has an opaque origin and could not
+// load its own file.)
+const (
+	rawInlineCSP     = "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'"
+	rawAttachmentCSP = "sandbox; default-src 'none'"
+)
 
 // securityHeaders sets the headers every response carries. Handlers that
 // serve user content replace the CSP (see serveRaw).

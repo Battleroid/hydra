@@ -27,9 +27,16 @@ kit's own motion already honours it.
 .app-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); min-width: 0; }
 .app-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-content: start; min-width: 0; }
 .app-grow { flex: 1 1 15rem; min-width: 0; }
+.app-min0 { min-width: 0; }
+/* The kit makes the settings column a grid whose one track grows with its widest content; pin it to the page. */
+.app-settings-main { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .app-nowrap { white-space: nowrap; }
 .app-disabled { pointer-events: none; opacity: .5; }
 .app-pagehead { margin-bottom: 0; }
+/* A header without breadcrumbs: its actions sit beside the title, not under it. */
+@media (min-width: 40.0625rem) {
+  .app-head-actions { grid-row: 1 / span 3; }
+}
 .app-pagehead__title { overflow-wrap: anywhere; min-width: 0; }
 .app-crumbs > ol { flex-wrap: nowrap; }
 .app-crumbs li { flex: none; }
@@ -41,7 +48,7 @@ kit's own motion already honours it.
 .app-panel { min-width: 0; }
 .app-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.app-steps { margin: 0 0 var(--space-4); padding-left: var(--space-6); display: grid; gap: var(--space-2); }
+.app-steps { margin: 0 0 var(--space-4); padding-left: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .app-row-muted td, .app-row-muted a { color: var(--ink-muted); }
 
 /* Tables: a cell that takes the spare width and truncates inside it; columns that give way on narrow screens. */
@@ -70,17 +77,21 @@ kit's own motion already honours it.
   .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .app-filter { margin-bottom: var(--space-2); }
-.app-hidden-toggle { flex: none; }
+.app-toolbar-wrap { flex-wrap: wrap; }
+.app-hidden-toggle { flex: none; padding-right: var(--space-2); }
+.app-tile { min-height: 0; padding-bottom: var(--space-4); }
+.app-xs-meta { display: grid; gap: var(--space-1); justify-items: start; margin-top: var(--space-1); }
 .app-prog { display: grid; gap: var(--space-1); min-width: 8rem; }
 .app-prog__meta { margin: 0; color: var(--ink-muted); font-size: .75rem; line-height: 1rem; white-space: nowrap; }
 .app-prog-cell { width: 11rem; }
 .app-bigprog { display: grid; gap: var(--space-2); }
 .app-bigprog > progress { width: 100%; }
+.app-bigprog .app-prog__meta { white-space: normal; }
 .app-dest { max-width: 16rem; }
 
 /* ---- job detail ---- */
 .app-cands td, .app-cands th { vertical-align: top; }
-.app-why { min-width: 12rem; white-space: normal; }
+.app-why { width: 30%; min-width: 10rem; white-space: normal; overflow-wrap: anywhere; }
 .app-picked td { background: var(--accent-tint); }
 .app-log-follow { flex: none; }
 .app-player { max-width: 100%; }

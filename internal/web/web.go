@@ -138,6 +138,7 @@ func (s *Server) routes() {
 	rt.Handle("POST /jobs/bulk", s.uiBulk, Session())
 	rt.Handle("GET /jobs/{id}", s.jobPage, Session())
 	rt.Handle("GET /jobs/{id}/parts", s.jobPartsFragment, Session())
+	rt.Handle("GET /jobs/{id}/info", s.jobInfoFragment, Session())
 	rt.Handle("GET /jobs/{id}/row", s.jobRowFragment, Session())
 	rt.Handle("GET /jobs/{id}/player", s.jobPlayerFragment, Session())
 	rt.Handle("POST /jobs/{id}/{action}", s.uiJobAction, Session())
