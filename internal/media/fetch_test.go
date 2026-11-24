@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,9 +52,79 @@ func TestPlaylistResolvesAgainstRedirectedURL(t *testing.T) {
 
 // cutOnce serves body, except that the first request for it sends half and
 // then drops the connection.
+func cutOnce(body []byte, hits *atomic.Int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.Header().Set("Content-Type", "video/mp2t")
+		if hits.Add(1) == 1 {
+			_, _ = w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		_, _ = w.Write(body)
+	}
+}
+
 // Bug 2: a body that breaks mid-read is retried, and the bytes from the
 // broken attempt are taken back out of the progress count.
+func TestSegmentBodyCutIsRetried(t *testing.T) {
+	body := bytes.Repeat([]byte("0123456789"), 5000)
+	var hits atomic.Int32
+	srv := httptest.NewServer(cutOnce(body, &hits))
+	defer srv.Close()
+
+	f := testFetcher(t, 2)
+	var counted atomic.Int64
+	f.onBytes = func(n int) { counted.Add(int64(n)) }
+	got, err := f.bytes(context.Background(), srv.URL+"/s.ts", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("got %d bytes, want %d", len(got), len(body))
+	}
+	if hits.Load() != 2 {
+		t.Errorf("%d requests, want 2", hits.Load())
+	}
+	if counted.Load() != int64(len(body)) {
+		t.Errorf("progress counted %d bytes, want %d", counted.Load(), len(body))
+	}
+}
+
 // Bug 2: a 200 HTML page in place of a segment is an error, not media.
+func TestHTMLSegmentRejected(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path == "/sniffed.ts" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		} else {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		_, _ = fmt.Fprint(w, "<!DOCTYPE html><html><body>Access denied</body></html>")
+	}))
+	defer srv.Close()
+
+	f := testFetcher(t, 1)
+	for _, p := range []string{"/s.ts", "/sniffed.ts"} {
+		_, err := fetchSegment(context.Background(), f, newKeyCache(), hlsSegment{URL: srv.URL + p})
+		if err == nil || !strings.Contains(err.Error(), "HTML") {
+			t.Fatalf("%s: err = %v, want an HTML-page error", p, err)
+		}
+	}
+	if hits.Load() != 4 {
+		t.Errorf("%d requests, want 4 (one retry each)", hits.Load())
+	}
+	// Manifests are text and stay allowed to be served as text/html.
+	if _, _, err := f.text(context.Background(), srv.URL+"/p.m3u8"); err != nil {
+		t.Fatalf("manifest fetch: %v", err)
+	}
+}
+
 // Bug 5: Referer, Origin and User-Agent reach every redirect hop, whatever the
 // host (also https -> http). Cookie and Authorization only go to the original
 // domain, and come back when a bounce (site -> sso -> site) returns to it;

@@ -261,7 +261,9 @@ const (
 )
 
 // get downloads a whole resource into memory and returns it with the URL it
-// was finally served from (after redirects).
+// was finally served from (after redirects), which relative references in a
+// manifest must be resolved against. A connection that breaks mid-body is
+// retried under the same backoff policy as a failed request.
 func (f *fetcher) get(ctx context.Context, url, byteRange string, kind int) ([]byte, string, error) {
 	var lastErr error
 	for attempt := 0; attempt <= f.retries; attempt++ {
@@ -283,9 +285,18 @@ func (f *fetcher) get(ctx context.Context, url, byteRange string, kind int) ([]b
 		data, err := io.ReadAll(cr)
 		_ = resp.Body.Close()
 		if err != nil {
-			return nil, "", err
+			f.uncount(cr.n)
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+			lastErr = fmt.Errorf("reading %s: %w", shortURL(url), err)
+			continue
 		}
-		_ = kind
+		if kind == bodyMedia && isHTMLResponse(resp, data) {
+			f.uncount(cr.n)
+			lastErr = fmt.Errorf("%s returned an HTML page instead of media (blocked or expired link?)", shortURL(url))
+			continue
+		}
 		return data, final, nil
 	}
 	return nil, "", lastErr
@@ -308,6 +319,15 @@ func (f *fetcher) bytes(ctx context.Context, url, byteRange string) ([]byte, err
 func (f *fetcher) text(ctx context.Context, url string) (string, string, error) {
 	b, final, err := f.get(ctx, url, "", bodyAny)
 	return string(b), final, err
+}
+
+// isHTMLResponse spots an error page served with 200 in place of media.
+func isHTMLResponse(resp *http.Response, body []byte) bool {
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml") {
+		return true
+	}
+	return looksLikeHTML(body)
 }
 
 func looksLikeHTML(body []byte) bool {
