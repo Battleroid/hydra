@@ -176,3 +176,25 @@ kit's own motion already honours it.
   .app-setting { grid-template-columns: minmax(0, 1fr); }
   .app-setting__ctl { grid-column: 1; grid-row: auto; justify-self: start; }
 }
+
+/* ---- job page: the piece map ---- */
+.app-pieces { position: relative; }
+.app-pieces__legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-3); padding: 0; list-style: none; font-size: 0.875rem; color: var(--ink-muted); }
+.app-pieces__legend li { display: inline-flex; align-items: center; gap: var(--space-1); }
+.app-pieces__legend b { color: var(--ink); font-weight: 600; }
+.app-pieces__sw { width: 0.625rem; height: 0.625rem; border: 1px solid transparent; }
+.app-pieces__sw[data-state="d"] { background: var(--ok); }
+.app-pieces__sw[data-state="a"] { background: var(--accent); }
+.app-pieces__sw[data-state="."] { background: var(--surface-sunk); border-color: var(--line); }
+.app-pieces__sw[data-state="f"] { background: var(--down); }
+.app-pieces__sw[data-state="s"] { background: var(--warn-tint); border-color: var(--warn); }
+.app-pieces__sw[data-state="r"] { background: var(--ok-tint); border-color: var(--ok); }
+.app-pieces__tracks { display: grid; gap: var(--space-3); min-width: 0; }
+.app-pieces__track { display: grid; gap: var(--space-1); min-width: 0; }
+.app-pieces__name { margin: 0; font-size: 0.8125rem; color: var(--ink-muted); }
+.app-pieces__grid { display: block; max-width: 100%; }
+.app-pieces__grid:focus-visible { outline: 2px solid var(--accent); outline-offset: 0.1875rem; }
+.app-pieces__summary { margin: var(--space-3) 0 0; }
+.app-pieces__h { margin: var(--space-4) 0 var(--space-2); font-size: 0.9375rem; }
+.app-pieces__share { width: 8rem; vertical-align: middle; }
+.app-pieces__tip { position: absolute; z-index: 5; max-width: min(28rem, 100%); padding: var(--space-1) var(--space-2); background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); font-size: 0.8125rem; pointer-events: none; }

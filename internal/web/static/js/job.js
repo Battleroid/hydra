@@ -4,6 +4,7 @@
 //             are re-fetched; the player is re-fetched when the job becomes done
 //             or stops being done
 //   log       the line is appended to the LogViewer (el.pbAppend)
+//   pieces    a piece-map delta for the Pieces panel (pieces.js)
 //   removed   the job is gone: back to the queue
 //   resync    (after a reconnect) the panels are re-fetched and the log lines
 //             that were missed are appended; the page is never reloaded, so a
@@ -12,6 +13,7 @@
 import { pbToast } from "../vendor/patchbay/patchbay.mjs";
 import { init } from "./kit.js";
 import { connect, paintProgress } from "./events.js";
+import { mountPieces } from "./pieces.js";
 import "./actions.js";
 
 const page = document.querySelector("[data-job]");
@@ -70,8 +72,13 @@ async function refillLog() {
   } catch { /* the next reconnect retries */ }
 }
 
+const pieces = mountPieces(document.querySelector("[data-pieces]"), id);
+
 if (id) {
   connect({
+    onPieces(ev) {
+      if (ev.jobId === id) pieces?.onDelta(ev.pieces);
+    },
     onProgress(ev) {
       if (ev.jobId === id && ev.progress) paintProgress(parts(), ev.progress);
     },
@@ -89,6 +96,7 @@ if (id) {
     onResync() {
       reloadParts();
       refillLog();
+      pieces?.refresh();
     },
   });
 }

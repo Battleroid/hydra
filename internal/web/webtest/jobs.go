@@ -29,6 +29,7 @@ type Jobs struct {
 	subs     map[chan core.Event]struct{}
 	seq      int
 	now      func() time.Time
+	pieces   map[string]PieceSource
 
 	// SubmitErr, when set, is returned by Submit (for error-path tests).
 	SubmitErr error

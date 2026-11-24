@@ -141,6 +141,7 @@ func (s *Server) routes() {
 	rt.Handle("GET /jobs/{id}/info", s.jobInfoFragment, Session())
 	rt.Handle("GET /jobs/{id}/row", s.jobRowFragment, Session())
 	rt.Handle("GET /jobs/{id}/player", s.jobPlayerFragment, Session())
+	rt.Handle("GET /jobs/{id}/pieces", s.jobPieces, Session())
 	rt.Handle("POST /jobs/{id}/{action}", s.uiJobAction, Session())
 	rt.Handle("GET /events", s.events, Session())
 
@@ -170,6 +171,7 @@ func (s *Server) routes() {
 	rt.Handle("GET /api/v1/jobs/{id}", s.apiGet, API())
 	rt.Handle("GET /api/v1/jobs/{id}/attempts", s.apiAttempts, API())
 	rt.Handle("GET /api/v1/jobs/{id}/logs", s.apiLogs, API())
+	rt.Handle("GET /api/v1/jobs/{id}/pieces", s.jobPieces, API())
 	rt.Handle("POST /api/v1/jobs/{id}/{action}", s.apiAction, API())
 	rt.Handle("DELETE /api/v1/jobs/{id}", s.apiDelete, API())
 	rt.Handle("POST /api/v1/rules/test", s.apiRuleTest, API(), MaxBody(maxRulesText+4096))

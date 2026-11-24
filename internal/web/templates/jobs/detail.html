@@ -8,6 +8,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
   <div class="app-page" id="job-parts">{{template "job.parts" $d}}</div>
   <div id="job-player">{{template "job.player" $d}}</div>
   <div class="app-page" id="job-info">{{template "job.info" $d}}</div>
+  {{template "job.pieces"}}
   <section class="pb-dash__panel app-panel" aria-labelledby="logs-title">
     <div class="pb-dash__head"><h3 id="logs-title">Log</h3><span class="pb-mono app-sub">UTC</span></div>
     <div class="pb-log" data-log data-max="1000">
@@ -28,6 +29,27 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
   </section>
 </section>
 {{end}}
+
+{{/* The piece map (static/js/pieces.js fills it from /jobs/{id}/pieces and the "pieces" events). It stays hidden for a
+     download that has no map, and without script. */}}
+{{define "job.pieces"}}<section class="pb-dash__panel app-panel app-pieces" aria-labelledby="pieces-title" data-pieces hidden>
+  <div class="pb-dash__head"><h3 id="pieces-title">Pieces</h3></div>
+  <ul class="app-pieces__legend" aria-label="Legend">
+    <li><span class="app-pieces__sw" data-state="d" aria-hidden="true"></span>done <b class="pb-mono" data-count="d">0</b></li>
+    <li><span class="app-pieces__sw" data-state="a" aria-hidden="true"></span>active <b class="pb-mono" data-count="a">0</b></li>
+    <li><span class="app-pieces__sw" data-state="." aria-hidden="true"></span>pending <b class="pb-mono" data-count=".">0</b></li>
+    <li><span class="app-pieces__sw" data-state="f" aria-hidden="true"></span>retrying <b class="pb-mono" data-count="f">0</b></li>
+    <li><span class="app-pieces__sw" data-state="s" aria-hidden="true"></span>ads skipped <b class="pb-mono" data-count="s">0</b></li>
+    <li><span class="app-pieces__sw" data-state="r" aria-hidden="true"></span>from disk <b class="pb-mono" data-count="r">0</b></li>
+  </ul>
+  <div class="app-pieces__tracks" data-pieces-tracks></div>
+  <p class="app-sub app-pieces__summary" id="pieces-summary" aria-live="polite" data-pieces-summary></p>
+  <div class="app-pieces__carriers" data-pieces-carriers hidden>
+    <h4 class="app-pieces__h">Carriers</h4>
+    <div class="pb-tablescroll"><table class="pb-table"><thead><tr><th>carrier</th><th>pieces</th><th>bytes</th><th>share</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="app-pieces__tip" role="tooltip" data-pieces-tip hidden></div>
+</section>{{end}}
 
 {{define "job.parts"}}{{$d := .}}{{$r := $d.Row}}
 <header class="pb-pagehead app-pagehead" id="job-head" data-status="{{$r.Status}}">

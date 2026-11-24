@@ -27,7 +27,7 @@ async function signedOut() {
   }
 }
 
-// connect opens the stream. handlers: { onJob, onProgress, onLog, onRemoved, onResync }.
+// connect opens the stream. handlers: { onJob, onProgress, onLog, onPieces, onRemoved, onResync }.
 // When the browser gives up on the stream (a refusal rather than a dropped
 // connection) it is opened again with a growing delay. Either way, a
 // reconnect ends in onResync.
@@ -47,7 +47,7 @@ export function connect(handlers, url = "/events") {
       opened = true;
     });
     es.addEventListener("resync", () => handlers.onResync?.());
-    const map = { job: "onJob", progress: "onProgress", log: "onLog", removed: "onRemoved" };
+    const map = { job: "onJob", progress: "onProgress", log: "onLog", removed: "onRemoved", pieces: "onPieces" };
     for (const [name, fn] of Object.entries(map)) {
       es.addEventListener(name, (ev) => {
         const data = parse(ev);
