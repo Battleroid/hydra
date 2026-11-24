@@ -73,10 +73,10 @@ func (s *Server) apiErr(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // decodeBody reads one JSON document of at most the route's limit, rejecting
-// unknown fields and trailing data.
+// trailing data. Unknown fields are ignored so newer clients (and the
+// browser extension's superset of fields) keep working against this server.
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {

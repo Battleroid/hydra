@@ -177,7 +177,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 	}
-	sub, err := s.broker.subscribe(clientIP(r), lim)
+	sub, err := s.broker.subscribe(s.clientIP(r), lim)
 	if err != nil {
 		w.Header().Set("Retry-After", "30")
 		s.fail(w, r, http.StatusTooManyRequests, "Too many open event streams.")

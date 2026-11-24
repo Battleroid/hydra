@@ -137,7 +137,6 @@ func TestAPISubmitValidation(t *testing.T) {
 		"file scheme":         `{"pageUrl":"file:///etc/passwd"}`,
 		"javascript scheme":   `{"pageUrl":"javascript:alert(1)"}`,
 		"no host":             `{"pageUrl":"https:///x"}`,
-		"unknown field":       `{"pageUrl":"https://example.com/","admin":true}`,
 		"trailing data":       `{"pageUrl":"https://example.com/"} {"x":1}`,
 		"21 media hints":      `{"pageUrl":"https://example.com/","media":[` + strings.Join(hints, ",") + `]}`,
 		"bad media kind":      `{"pageUrl":"https://example.com/","media":[{"url":"https://a.example/x","kind":"rtmp"}]}`,
@@ -393,4 +392,14 @@ func TestSecretsAreRedactedEverywhere(t *testing.T) {
 		t.Fatalf("pause: %d", res.StatusCode)
 	}
 	mustNotContain(t, "action answer", body, "TOPSECRET")
+}
+
+// Unknown fields are ignored, so the browser extension can send its superset
+// of the userscript's fields.
+func TestAPISubmitIgnoresUnknownFields(t *testing.T) {
+	e := newEnv(t)
+	res, out := e.api("POST", "/api/v1/jobs", `{"pageUrl":"https://example.com/v","admin":true,"segmentConcurrency":8}`, nil)
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("%d %s", res.StatusCode, clip(out))
+	}
 }

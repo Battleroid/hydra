@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -321,15 +322,40 @@ func (l *loginLimiter) sweepLocked(now time.Time) {
 	}
 }
 
-// clientIP is the connection's address. X-Forwarded-For is deliberately not
-// trusted: the server cannot tell a real proxy from a client claiming to be
-// one. Behind a reverse proxy every login attempt shares the proxy's address.
-func clientIP(r *http.Request) string {
+// clientIP is the connection's address, or — when the connection comes from a
+// configured trusted proxy (Deps.TrustedProxies) — the rightmost
+// X-Forwarded-For entry that is not itself a trusted proxy. Untrusted peers
+// cannot spoof it, and behind Caddy each client gets its own rate-limit bucket.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !s.trusted(peer) {
+		return host
+	}
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			break
+		}
+		if !s.trusted(a) {
+			return a.String()
+		}
 	}
 	return host
+}
+
+func (s *Server) trusted(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range s.d.TrustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // safeNext keeps a post-login redirect on this site: a path, never a URL.

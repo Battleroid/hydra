@@ -254,7 +254,7 @@ func (s *Store) ListJobs(ctx context.Context, f Filter) ([]core.Job, int, error)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Job
 	for rows.Next() {
 		j, err := scanJob(rows)
@@ -281,7 +281,7 @@ func (s *Store) JobsByStatus(ctx context.Context, sts ...core.Status) ([]core.Jo
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Job
 	for rows.Next() {
 		j, err := scanJob(rows)
@@ -311,7 +311,7 @@ func (s *Store) Counts(ctx context.Context) (map[core.Status]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[core.Status]int{}
 	for rows.Next() {
 		var st string
@@ -351,7 +351,7 @@ func (s *Store) Attempts(ctx context.Context, jobID string) ([]core.Attempt, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Attempt
 	for rows.Next() {
 		var a core.Attempt
@@ -403,7 +403,7 @@ func (s *Store) Logs(ctx context.Context, jobID string, limit int) ([]core.LogLi
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.LogLine
 	for rows.Next() {
 		var l core.LogLine
@@ -441,7 +441,7 @@ func (s *Store) Tokens(ctx context.Context) ([]TokenRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []TokenRow
 	for rows.Next() {
 		var t TokenRow

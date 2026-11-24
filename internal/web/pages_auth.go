@@ -29,7 +29,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusSeeOther)
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if ok, wait := s.auth.limiter.allow(ip); !ok {
 		secs := int(wait/time.Second) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(secs))

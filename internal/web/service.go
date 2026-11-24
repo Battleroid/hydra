@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"io"
+	"net/netip"
 	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
@@ -154,4 +155,7 @@ type Deps struct {
 	// Userscript is the userscript source served at /userscript/hydra.user.js
 	// with {{SERVER_URL}} replaced by PublicURL.
 	Userscript []byte
+	// TrustedProxies are reverse proxies (CIDRs) whose X-Forwarded-For is
+	// believed when working out the client address for rate limits.
+	TrustedProxies []netip.Prefix
 }
