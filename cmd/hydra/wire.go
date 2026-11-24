@@ -135,6 +135,10 @@ func (d *download) Run(ctx context.Context) (queue.DownloadResult, error) {
 func (d *download) Pause()  { d.j.Pause() }
 func (d *download) Resume() { d.j.Resume() }
 
+// spreadPieceSize overrides the spread part size (tests: the fixtures are
+// smaller than one 4 MiB part). 0 = automatic.
+var spreadPieceSize int64
+
 func downloaderAdapter(cfg config.Config) queue.Downloader {
 	return func(id string, in queue.DownloadInput, sink queue.Sink) queue.Download {
 		r := in.Resolved
@@ -165,6 +169,7 @@ func downloaderAdapter(cfg config.Config) queue.Downloader {
 			switch {
 			case ps.chooser != nil:
 				spec.Pieces = ps.chooser // pieces over the leased proxies
+				spec.PieceSize = spreadPieceSize
 			case ps.single != nil:
 				// One free proxy carries everything: keep it to the per-proxy limit.
 				spec.SegmentConcurrency = min(max(spec.SegmentConcurrency, 1), ps.perProxy)

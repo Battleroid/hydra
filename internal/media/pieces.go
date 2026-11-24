@@ -210,6 +210,26 @@ func (t *pieceTry) cause(err error) error {
 	return err
 }
 
+// verdict is the error a try reports. A 401/403 before any piece of this job
+// got through is reported without a verdict: it may be the proxy that is
+// blocked, or the link that is bound to the resolving address (ErrIPBound),
+// and the proxies should not pay for the latter. Once a piece has got
+// through, a refusal is the proxy's.
+func (ps *pieceSet) verdict(err error) error {
+	var he *HTTPError
+	if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusUnauthorized) {
+		ps.mu.Lock()
+		ok := ps.ok
+		ps.mu.Unlock()
+		if ok == 0 {
+			return errNoVerdict
+		}
+	}
+	return err
+}
+
+var errNoVerdict = errors.New("no verdict")
+
 // finish reports the try's outcome to the chooser, once.
 func (t *pieceTry) finish(parent context.Context, err error, n int64) {
 	if t.done {
@@ -219,7 +239,7 @@ func (t *pieceTry) finish(parent context.Context, err error, n int64) {
 	t.timer.Stop()
 	t.cancel(nil)
 	switch {
-	case parent.Err() != nil:
+	case parent.Err() != nil, errors.Is(err, errNoVerdict):
 		t.report(false, n, PieceCanceled)
 	case err == nil:
 		t.report(true, n, http.StatusOK)
@@ -308,7 +328,7 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		n, err := ps.fetchRange(t, rawURL, start+done, end, total, w)
 		done += n
 		err = t.cause(err)
-		t.finish(ctx, err, n)
+		t.finish(ctx, ps.verdict(err), n)
 		if err == nil {
 			ps.succeeded()
 			return done, nil
@@ -537,7 +557,7 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 			data, err = check(data)
 		}
 		err = t.cause(err)
-		t.finish(ctx, err, n)
+		t.finish(ctx, ps.verdict(err), n)
 		if err == nil {
 			ps.succeeded()
 			return data, nil

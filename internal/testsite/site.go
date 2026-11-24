@@ -79,6 +79,11 @@ const (
 	CookieValue      = "s3cret"
 	// PathPreview serves PathMedia's bytes under a preview path.
 	PathPreview = "/previews/clip.mp4"
+	// PathBoundPage issues a media link bound to the address that fetched the
+	// page (as CDNs that sign the client IP do); PathBoundMedia serves
+	// PathMedia's bytes only to that address and answers 403 to any other.
+	PathBoundPage  = "/bound/page.html"
+	PathBoundMedia = "/bound/media.mp4"
 	// ThumbCount is how many /cf-thumbs/ decoys PathLux carries.
 	ThumbCount = 10
 )
@@ -91,7 +96,8 @@ type Request struct {
 	Query  string
 	Header http.Header
 	Status int
-	Bytes  int64 // body bytes written
+	Bytes  int64  // body bytes written
+	Remote string // client IP (without port)
 }
 
 // Config controls where the servers listen, for tests that drive an external
@@ -113,6 +119,7 @@ type Site struct {
 	mu     sync.Mutex
 	ttl    time.Duration
 	tokens map[string]time.Time // md5 -> expires
+	bound  map[string]string    // ip-bound token -> client IP
 	log    []Request
 }
 
@@ -138,7 +145,7 @@ func NewWith(t testing.TB, cfg Config) *Site {
 	if cfg.CDNHost == "" {
 		cfg.CDNHost = "localhost"
 	}
-	s := &Site{dir: dir, cfg: cfg, ttl: time.Hour, tokens: map[string]time.Time{}}
+	s := &Site{dir: dir, cfg: cfg, ttl: time.Hour, tokens: map[string]time.Time{}, bound: map[string]string{}}
 	s.site = s.start(t, cfg.Addr, "site")
 	s.cdn = s.start(t, cfg.CDNAddr, "cdn")
 	return s
@@ -255,6 +262,7 @@ func (s *Site) record(name string, h http.Handler) http.Handler {
 		s.log = append(s.log, Request{
 			Server: name, Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 			Header: r.Header.Clone(), Status: cw.status, Bytes: cw.n,
+			Remote: remoteIP(r),
 		})
 		s.mu.Unlock()
 	})
@@ -329,6 +337,7 @@ func (s *Site) serveTree(prefix, dir string) http.HandlerFunc {
 
 func (s *Site) routes() http.Handler {
 	mux := http.NewServeMux()
+	s.boundRoutes(mux)
 
 	mux.HandleFunc("GET "+PathLux, func(w http.ResponseWriter, r *http.Request) {
 		tok, exp := s.issueToken()
@@ -517,3 +526,35 @@ const drmMPD = `<?xml version="1.0" encoding="UTF-8"?>
   </Period>
 </MPD>
 `
+
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// boundRoutes serves PathBoundPage and PathBoundMedia.
+func (s *Site) boundRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+PathBoundPage, func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 12)
+		_, _ = rand.Read(b)
+		tok := hex.EncodeToString(b)
+		s.mu.Lock()
+		s.bound[tok] = remoteIP(r)
+		s.mu.Unlock()
+		html(w, `<!doctype html><html><head><title>Bound clip</title><meta property="og:title" content="Bound clip"></head><body>
+<video controls><source src="`+PathBoundMedia+`?tok=`+tok+`" type="video/mp4"></video></body></html>`)
+	})
+	mux.HandleFunc("GET "+PathBoundMedia, func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		ip, ok := s.bound[r.URL.Query().Get("tok")]
+		s.mu.Unlock()
+		if !ok || ip != remoteIP(r) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		s.serveFile(w, r, "full.mp4", "video/mp4")
+	})
+}

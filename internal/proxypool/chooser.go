@@ -17,8 +17,8 @@ const (
 
 // Chooser spreads one job's pieces over its leases. It implements
 // media.ProxyChooser: Pick picks the least busy proxy with a free slot (at
-// most PerProxy pieces in flight each), avoiding the proxy a piece's last try
-// used. A proxy that fails retireAfter times in a row is retired for the job
+// most PerProxy pieces in flight each), then the least used, avoiding the
+// proxy a piece's last try used. A proxy that fails retireAfter times in a row is retired for the job
 // and released, and the chooser tops up from the pool to keep its width.
 type Chooser struct {
 	p        *Pool
@@ -38,6 +38,7 @@ type Chooser struct {
 type slot struct {
 	l        *Lease
 	inflight int
+	picks    int // tries handed out, to rotate between equally idle proxies
 	streak   int
 	retired  bool
 	released bool
@@ -102,12 +103,13 @@ func (c *Chooser) Pick(ctx context.Context, piece, attempt int) (string, func(ok
 			if s.inflight >= c.perProxy || (attempt > 0 && s == prev && len(live) > 1) {
 				continue
 			}
-			if best == nil || s.inflight < best.inflight {
+			if best == nil || s.inflight < best.inflight || (s.inflight == best.inflight && s.picks < best.picks) {
 				best = s
 			}
 		}
 		if best != nil {
 			best.inflight++
+			best.picks++
 			c.last[piece] = best
 			report := c.reporter(best, time.Now())
 			c.mu.Unlock()

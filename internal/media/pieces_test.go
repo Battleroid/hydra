@@ -138,7 +138,7 @@ func TestSpreadDirectAcrossProxiesWithRetry(t *testing.T) {
 	blob := mediaBlob(t, 3<<20+12345)
 	srv := newRangeServer(t, blob)
 	fleet := proxytest.Fleet(t, 4, 20)
-	fleet[2].CutAfter(40 << 10) // breaks every piece mid-way
+	fleet[2].CutAfter(4 << 10) // breaks every piece mid-way, the short last one too
 	ch := newTestChooser(2, fleet...)
 
 	out := t.TempDir()
