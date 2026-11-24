@@ -1,0 +1,47 @@
+{{/* The library: the kit FileBrowser over Library.List. Selection drives the toolbar (js/library.js). */}}
+{{define "content"}}{{$d := .Data}}
+<section class="app-page" data-library data-path="{{$d.Path}}">
+  {{template "page.head" (dict "title" "Library" "meta" (list (print $d.Dirs " " (plural $d.Dirs "folder" "folders")) (print $d.Files " " (plural $d.Files "file" "files"))))}}
+  <div class="pb-files app-files" data-files data-vars="--files-h:min(60vh, 32rem)">
+    <div class="pb-toolbar">
+      <nav class="pb-crumbs pb-crumbs--path app-crumbs" aria-label="Path"><ol>
+        {{$n := len $d.Crumbs}}{{range $i, $c := $d.Crumbs}}<li>{{if eq (add $i 1) $n}}<span aria-current="page">{{if eq $i 0}}{{template "pb.icon" "database"}}{{end}}{{$c.Label}}</span>{{else}}<a href="{{$c.Href}}">{{if eq $i 0}}{{template "pb.icon" "database"}}{{end}}{{$c.Label}}</a>{{end}}</li>{{end}}
+      </ol></nav>
+      <span class="pb-toolbar__spacer"></span>
+      <span class="pb-input pb-input--sm app-filter-box"><span class="pb-icon pb-icon--search" aria-hidden="true"></span><input type="search" placeholder="Filter" aria-label="Filter files" data-files-filter></span>
+      <button type="button" class="pb-btn pb-btn--sm" data-lib-action="move" disabled>{{template "pb.icon" "sort"}}Rename or move</button>
+      <a class="pb-btn pb-btn--sm app-disabled" data-lib-action="download" href="#" aria-disabled="true" tabindex="-1">{{template "pb.icon" "download"}}Download</a>
+      <button type="button" class="pb-btn pb-btn--sm pb-btn--danger" data-lib-action="delete" disabled>{{template "pb.icon" "trash"}}Delete</button>
+    </div>
+    <div class="pb-files__body">
+      <div class="pb-files__head" role="presentation"><span></span><button type="button" data-sort="name" data-sort-dir="ascending">Name</button><button type="button" data-sort="size">Size</button><button type="button" data-sort="date">Modified</button></div>
+      <div class="pb-files__list" aria-label="Files in {{or $d.Path "the library"}}">
+        {{if $d.Path}}<div class="pb-files__row" data-kind="folder" data-up data-size="0" data-date="" data-href="{{if $d.Parent}}/library?path={{$d.Parent}}{{else}}/library{{end}}"><span class="pb-files__icon">{{template "pb.icon" "arrow-up"}}</span><a class="pb-files__name" href="{{if $d.Parent}}/library?path={{$d.Parent}}{{else}}/library{{end}}">..</a><span class="pb-files__size">—</span><span class="pb-files__date"></span></div>{{end}}
+        {{range $d.Rows}}<div class="pb-files__row" data-kind="{{.Kind}}" data-size="{{.Size}}" data-date="{{datetime .ModTime}}" data-path="{{.Path}}" data-name="{{.Name}}" data-dir="{{.Dir}}" data-href="{{.Href}}"{{with .Download}} data-download="{{.}}"{{end}}><span class="pb-files__icon">{{if .Dir}}{{template "pb.icon" "folder"}}{{else}}{{template "pb.icon" "file"}}{{end}}</span><a class="pb-files__name" href="{{.Href}}">{{.Name}}</a><span class="pb-files__size">{{if .Dir}}—{{else}}{{bytes .Size}}{{end}}</span><span class="pb-files__date">{{datetime .ModTime}}</span></div>
+        {{end}}
+      </div>
+      {{if and (not $d.Rows) (not $d.Path)}}{{template "page.empty" (dict "icon" "folder" "title" "The library is empty" "body" "Finished downloads are filed here by the rules." "compact" true)}}
+      {{else if not $d.Rows}}{{template "page.empty" (dict "icon" "folder" "title" "This folder is empty" "compact" true)}}{{end}}
+    </div>
+    <div class="pb-files__foot"><span data-files-count></span></div>
+  </div>
+
+  <dialog class="pb-dialog" id="move-dialog" aria-labelledby="move-dialog-title">
+    <form method="post" action="/library/move">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <input type="hidden" name="from" value="" data-move-from>
+      {{template "dialog.head" (dict "title" "Rename or move" "sub" "Give the new path inside the library. Folders are created as needed." "id" "move-dialog-title")}}
+      <div class="pb-dialog__body app-stack">
+        {{template "pb.field" (dict "label" "new path" "name" "to" "required" true "private" true "id" "move-to")}}
+      </div>
+      {{template "dialog.foot" (dict "label" "Move")}}
+    </form>
+  </dialog>
+
+  <form method="post" action="/library/delete" id="delete-form" hidden>
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <input type="hidden" name="back" value="{{$d.Path}}">
+    <div data-delete-paths></div>
+  </form>
+</section>
+{{end}}

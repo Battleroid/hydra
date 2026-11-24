@@ -1,0 +1,110 @@
+/*
+app.css: page layout only, on kit tokens only. Components and how they look
+come from vendor/patchbay/patchbay.css. TestAppCSSIsLayoutOnly holds this
+file to:
+  - no selector naming a .pb- class: put an app- class on the element;
+  - no raw px but 1px and 2px (spacing and sizes are tokens; use rem in
+    @media and minmax() where no token fits);
+  - no hex colors.
+Nothing here animates, so prefers-reduced-motion needs no override; the
+kit's own motion already honours it.
+*/
+
+/* ---- frames ---- */
+.app-logo__bg { fill: var(--accent); }
+.app-logo__ring { fill: none; stroke: var(--on-accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.app-logo__dot { fill: var(--pop-yellow); }
+.app-center { justify-items: center; text-align: center; }
+.app-account { gap: var(--space-2); padding: 0 var(--space-2); }
+.app-account__menu form { margin: 0; }
+.app-account__menu form > button { width: 100%; }
+.app-live { white-space: nowrap; }
+@media (max-width: 32.5rem) {
+  .app-account__name { display: none; }
+}
+
+/* ---- layout utilities ---- */
+.app-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); min-width: 0; }
+.app-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-content: start; min-width: 0; }
+.app-grow { flex: 1 1 15rem; min-width: 0; }
+.app-min0 { min-width: 0; }
+/* The kit makes the settings column a grid whose one track grows with its widest content; pin it to the page. */
+.app-settings-main { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.app-nowrap { white-space: nowrap; }
+.app-disabled { pointer-events: none; opacity: .5; }
+.app-pagehead { margin-bottom: 0; }
+/* A header without breadcrumbs: its actions sit beside the title, not under it. */
+@media (min-width: 40.0625rem) {
+  .app-head-actions { grid-row: 1 / span 3; }
+}
+.app-pagehead__title { overflow-wrap: anywhere; min-width: 0; }
+.app-crumbs > ol { flex-wrap: nowrap; }
+.app-crumbs li { flex: none; }
+.app-crumbs li:last-child { flex: 0 1 auto; }
+.app-crumbs li:last-child > [aria-current] { max-width: 100%; }
+.app-sub { color: var(--ink-muted); font-size: .8125rem; line-height: 1.25rem; }
+.app-err { display: block; color: var(--down); }
+.app-url { overflow-wrap: anywhere; min-width: 0; }
+.app-panel { min-width: 0; }
+.app-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.app-steps { margin: 0 0 var(--space-4); padding-left: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.app-row-muted td, .app-row-muted a { color: var(--ink-muted); }
+
+/* Tables: a cell that takes the spare width and truncates inside it; columns that give way on narrow screens. */
+.app-cell-fill { width: 100%; max-width: 0; }
+.app-hide-sm, .app-hide-xs, .app-hide-md, .app-hide-lg { display: table-cell; }
+.app-show-sm, .app-show-xs, .app-show-lg { display: none; }
+@media (max-width: 87.5rem) {
+  .app-hide-lg { display: none; }
+  .app-show-lg { display: block; }
+}
+@media (max-width: 62rem) {
+  .app-hide-md { display: none; }
+}
+@media (max-width: 45rem) {
+  .app-hide-sm, .app-hide-xs { display: none; }
+  .app-show-sm, .app-show-xs { display: block; }
+}
+.app-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
+.app-menu form { margin: 0; }
+.app-menu form > button { width: 100%; }
+
+/* ---- queue ---- */
+.app-stats { display: grid; gap: var(--space-4); }
+.app-tiles { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+@media (max-width: 40rem) {
+  .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.app-filter { margin-bottom: var(--space-2); }
+.app-toolbar-wrap { flex-wrap: wrap; }
+.app-hidden-toggle { flex: none; padding-right: var(--space-2); }
+.app-tile { min-height: 0; padding-bottom: var(--space-4); }
+.app-xs-meta { display: grid; gap: var(--space-1); justify-items: start; margin-top: var(--space-1); }
+.app-prog { display: grid; gap: var(--space-1); min-width: 8rem; }
+.app-prog__meta { margin: 0; color: var(--ink-muted); font-size: .75rem; line-height: 1rem; white-space: nowrap; }
+.app-prog-cell { width: 11rem; }
+.app-bigprog { display: grid; gap: var(--space-2); }
+.app-bigprog > progress { width: 100%; }
+.app-bigprog .app-prog__meta { white-space: normal; }
+.app-dest { max-width: 16rem; }
+
+/* ---- job detail ---- */
+.app-cands td, .app-cands th { vertical-align: top; }
+.app-why { width: 30%; min-width: 10rem; white-space: normal; overflow-wrap: anywhere; }
+.app-picked td { background: var(--accent-tint); }
+.app-log-follow { flex: none; }
+.app-player { max-width: 100%; }
+
+/* ---- library ---- */
+.app-filter-box { width: 10rem; }
+@media (max-width: 40rem) {
+  .app-filter-box { width: 100%; }
+}
+
+/* ---- rules ---- */
+.app-caps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
+.app-code { min-width: 0; }
+
+/* ---- settings ---- */
+.app-tokenform { align-items: end; flex-wrap: wrap; }

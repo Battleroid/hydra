@@ -1,0 +1,5 @@
+{{define "content"}}{{$d := .Data}}
+<div class="pb-auth__card app-center">
+  {{template "page.result" (dict "code" $d.Code "status" (or (and (ge $d.Code 500) "down") "warn") "title" $d.Title "body" $d.Body "actions" (list (dict "label" "Back to the queue" "href" "/" "primary" true)))}}
+</div>
+{{end}}

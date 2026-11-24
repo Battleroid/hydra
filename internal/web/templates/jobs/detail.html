@@ -1,0 +1,151 @@
+{{/*
+Job detail. "content" is the page; "job.parts" (header, progress, info) is
+what job actions and job events swap into #job-parts; "job.info" (the panels)
+and "job.player" fill #job-info and #job-player. The log viewer lives outside both so live lines are never lost.
+*/}}
+{{define "content"}}{{$d := .Data}}
+<section class="app-page" data-job data-id="{{$d.Row.ID}}">
+  <div class="app-page" id="job-parts">{{template "job.parts" $d}}</div>
+  <div id="job-player">{{template "job.player" $d}}</div>
+  <div class="app-page" id="job-info">{{template "job.info" $d}}</div>
+  <section class="pb-dash__panel app-panel" aria-labelledby="logs-title">
+    <div class="pb-dash__head"><h3 id="logs-title">Log</h3><span class="pb-mono app-sub">UTC</span></div>
+    <div class="pb-log" data-log data-max="1000">
+      <div class="pb-toolbar">
+        <span class="pb-input pb-input--sm app-grow"><span class="pb-icon pb-icon--search" aria-hidden="true"></span><input type="search" placeholder="Filter lines" aria-label="Filter lines" data-log-search></span>
+        <div class="pb-seg pb-seg--sm" role="group" aria-label="Levels" data-log-level>
+          <label><input type="checkbox" value="debug">debug</label><label><input type="checkbox" value="info" checked>info</label><label><input type="checkbox" value="warn" checked>warn</label><label><input type="checkbox" value="error" checked>error</label>
+        </div>
+        <label class="pb-choice app-log-follow"><input type="checkbox" class="pb-switch" checked data-log-follow>Follow</label>
+        <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" aria-label="Wrap lines" aria-pressed="false" data-log-wrap>{{template "pb.icon" "wrap"}}</button>
+      </div>
+      <div class="pb-log__body" role="log" aria-label="Job log" tabindex="0">
+        {{range $d.Logs}}<div class="pb-log__line" data-level="{{.Level}}" data-at="{{.At}}"><span class="pb-log__time">{{.Time}}</span><span class="pb-log__lvl">{{.Level}}</span><span class="pb-log__msg">{{.Msg}}</span></div>
+        {{end}}
+      </div>
+      <div class="pb-log__foot"><span class="pb-log__live" data-log-live>live</span><span data-log-count></span></div>
+    </div>
+  </section>
+</section>
+{{end}}
+
+{{define "job.parts"}}{{$d := .}}{{$r := $d.Row}}
+<header class="pb-pagehead app-pagehead" id="job-head" data-status="{{$r.Status}}">
+  <nav class="pb-crumbs app-crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Queue</a></li><li><span aria-current="page">{{truncmid $r.Title 60}}</span></li></ol></nav>
+  <h1 class="pb-pagehead__title app-pagehead__title">{{$r.Title}} {{template "pb.badge" (dict "status" $r.Tone "text" $r.StatusWord)}}</h1>
+  <p class="pb-pagehead__meta"><span>{{$r.Host}}</span> · <span>added {{template "pb.time" $r.CreatedAt}}</span>{{if gt $r.Attempts 1}} · <span>{{$r.Attempts}} attempts</span>{{end}}{{if $r.Hidden}} · <span>hidden</span>{{end}}</p>
+  <div class="pb-pagehead__actions">
+    {{if $r.CanRetry}}<button type="button" class="pb-btn" data-job-action="retry" data-parts>{{template "pb.icon" "refresh"}}Retry</button>{{end}}
+    {{if $r.CanPause}}<button type="button" class="pb-btn" data-job-action="pause" data-parts>{{template "pb.icon" "pause"}}Pause</button>{{end}}
+    {{if $r.CanResume}}<button type="button" class="pb-btn" data-job-action="resume" data-parts>{{template "pb.icon" "play"}}Resume</button>{{end}}
+    {{if $r.CanCancel}}<button type="button" class="pb-btn" data-job-action="cancel" data-parts data-confirm-title="Cancel this download?" data-confirm-body="It stops now. You can retry it later." data-confirm-label="Cancel download">{{template "pb.icon" "close"}}Cancel</button>{{end}}
+    <button type="button" class="pb-btn pb-btn--icon" popovertarget="job-menu" aria-haspopup="menu" aria-label="More actions">{{template "pb.icon" "more"}}</button>
+    <div class="pb-menu app-menu" role="menu" id="job-menu" popover data-align="end" aria-label="More actions">
+      {{if $r.PageURL}}<a class="pb-menu__item" role="menuitem" href="{{$r.PageURL}}" target="_blank" rel="noopener noreferrer">{{template "pb.icon" "link-external"}}Open source page</a>{{end}}
+      {{if $r.HasFile}}<a class="pb-menu__item" role="menuitem" href="/library/raw/{{pathesc $r.DestPath}}?dl=1">{{template "pb.icon" "download"}}Download file</a>{{end}}
+      {{if $r.Hidden}}<button type="button" class="pb-menu__item" role="menuitem" data-job-action="unhide" data-parts>{{template "pb.icon" "eye"}}Unhide</button>
+      {{else}}<button type="button" class="pb-menu__item" role="menuitem" data-job-action="hide" data-parts>{{template "pb.icon" "eye-off"}}Hide</button>{{end}}
+      <hr class="pb-menu__sep">
+      <button type="button" class="pb-menu__item pb-menu__item--danger" role="menuitem" data-job-action="delete" data-parts data-confirm-title="Delete from the queue?" data-confirm-body="The job and its log are removed. The file in the library, if any, stays." data-confirm-label="Delete from queue" data-confirm-danger>{{template "pb.icon" "trash"}}Delete</button>
+      {{if $r.HasFile}}<button type="button" class="pb-menu__item pb-menu__item--danger" role="menuitem" data-job-action="delete-file" data-parts data-confirm-title="Delete the job and its file?" data-confirm-body="The file is removed from the library too. This cannot be undone." data-confirm-label="Delete job and file" data-confirm-text="delete" data-confirm-danger>{{template "pb.icon" "trash"}}Delete with file</button>{{end}}
+    </div>
+  </div>
+</header>
+
+{{if $r.Error}}{{template "pb.notice" (dict "status" "down" "title" "This download failed" "body" $r.Error)}}{{end}}
+
+{{if or $r.Active (and $r.CanResume (gt $r.Progress.Percent 0.0))}}
+<div class="app-bigprog" data-prog>
+  <progress class="pb-progressbar" max="100"{{if or (gt $r.Progress.Percent 0.0) (ne (print $r.Status) "resolving")}} value="{{pct $r.Percent}}"{{end}} data-prog-bar aria-label="Progress">{{pct $r.Percent}}%</progress>
+  <p class="pb-mono app-prog__meta"><span data-prog-pct>{{pct $r.Percent}}%</span>
+    · <span data-prog-bytes>{{bytes $r.Progress.BytesDone}}{{if $r.Progress.BytesTotal}} of {{bytes $r.Progress.BytesTotal}}{{end}}</span>
+    {{if $r.Progress.SegsTotal}}· <span data-prog-segs>{{$r.Progress.SegsDone}}/{{$r.Progress.SegsTotal}} segments</span>{{end}}
+    {{if $r.Active}}· <span data-prog-speed>{{rate $r.Progress.SpeedBps}}</span> · <span data-prog-eta>{{if gt $r.Progress.ETASeconds 0.0}}{{duration $r.Progress.ETASeconds}} left{{else}}{{$r.Progress.Stage}}{{end}}</span>{{end}}</p>
+</div>
+{{end}}
+
+{{end}}
+
+{{/* The panels under the header and the player. */}}
+{{define "job.info"}}{{$d := .}}{{$r := $d.Row}}
+<div class="pb-dash">
+  <section class="pb-dash__panel" data-span="6" aria-labelledby="resolved-title">
+    <div class="pb-dash__head"><h3 id="resolved-title">Resolved</h3></div>
+    {{if $d.Res}}
+    <dl class="pb-dl">
+      <div><dt>kind</dt><dd class="pb-mono">{{$d.Res.Kind}}{{with $d.Res.Ext}} · .{{.}}{{end}}</dd></div>
+      <div><dt>resolution</dt><dd class="pb-mono">{{or $d.Resolution "—"}}</dd></div>
+      <div><dt>size</dt><dd class="pb-mono">{{if $d.Res.Size}}{{bytes $d.Res.Size}}{{else if $r.Size}}{{bytes $r.Size}}{{else}}—{{end}}</dd></div>
+      <div><dt>duration</dt><dd class="pb-mono">{{duration $d.Res.Duration}}</dd></div>
+      <div><dt>resolver</dt><dd class="pb-mono">{{$d.Res.Resolver}}</dd></div>
+      <div><dt>media url</dt><dd class="pb-mono app-url" title="{{$d.MediaURL}}">{{truncmid $d.MediaURL 64}}</dd><dd class="pb-dl__act"><button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" data-copy-value="{{$d.MediaURL}}">{{template "pb.icon" "copy"}}<span>Copy</span></button></dd></div>
+    </dl>
+    {{else}}<p class="app-sub">Nothing has been resolved yet.</p>{{end}}
+  </section>
+
+  <section class="pb-dash__panel" data-span="6" aria-labelledby="routed-title">
+    <div class="pb-dash__head"><h3 id="routed-title">Filed as</h3></div>
+    <dl class="pb-dl">
+      <div><dt>rule</dt><dd class="pb-mono">{{or $d.Job.Rule "—"}}</dd></div>
+      <div><dt>destination</dt><dd class="pb-mono app-url" title="{{$r.DestPath}}">{{or $r.DestPath "—"}}</dd>{{if $r.HasFile}}<dd class="pb-dl__act"><a class="pb-btn pb-btn--ghost pb-btn--sm" href="/library?path={{pathdir $r.DestPath}}">{{template "pb.icon" "folder"}}<span>Show</span></a></dd>{{end}}</div>
+      <div><dt>source page</dt><dd class="pb-mono app-url" title="{{$r.PageURL}}">{{truncmid $r.PageURL 64}}</dd><dd class="pb-dl__act"><button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" data-copy-value="{{$r.PageURL}}">{{template "pb.icon" "copy"}}<span>Copy</span></button></dd></div>
+      {{with $d.Job.Request.Quality.MaxHeight}}<div><dt>max height</dt><dd class="pb-mono">{{.}}p</dd></div>{{end}}
+      {{if $r.Size}}<div><dt>file size</dt><dd class="pb-mono">{{bytes $r.Size}}</dd></div>{{end}}
+    </dl>
+  </section>
+
+  {{if $d.Candidates}}
+  <section class="pb-dash__panel" data-span="12" aria-labelledby="cands-title">
+    <div class="pb-dash__head"><h3 id="cands-title">Candidates</h3><span class="pb-mono app-sub">{{$d.Accepted}} accepted of {{len $d.Candidates}}</span></div>
+    <div class="pb-tablescroll">
+      <table class="pb-table pb-table--compact app-cands">
+        <thead><tr><th>Verdict</th><th>Source</th><th>URL</th><th class="app-hide-sm">Size</th><th class="pb-num app-hide-sm">Score</th><th>Why</th></tr></thead>
+        <tbody>
+        {{range $d.Candidates}}<tr{{if .Picked}} class="app-picked"{{end}}>
+          <td class="app-nowrap">{{if .Picked}}{{template "pb.badge" (dict "status" "ok" "text" "picked" "solid" true)}}{{else if .Accepted}}{{template "pb.badge" (dict "status" "ok" "text" "accepted")}}{{else}}{{template "pb.badge" (dict "status" "unknown" "text" "rejected")}}{{end}}</td>
+          <td class="pb-mono app-nowrap">{{.Source}}{{with .Kind}}<span class="app-sub"> · {{.}}</span>{{end}}</td>
+          <td class="pb-mono app-url" title="{{.URL}}">{{truncmid .URL 56}}{{with .FinalURL}}<span class="app-sub app-url" title="{{.}}"> → {{truncmid . 40}}</span>{{end}}</td>
+          <td class="pb-mono app-nowrap app-hide-sm">{{if gt .Height 0}}{{.Height}}p{{end}}{{if gt .Size 0}} {{bytes .Size}}{{end}}</td>
+          <td class="pb-num app-hide-sm">{{if .Score}}{{printf "%.1f" .Score}}{{else}}—{{end}}</td>
+          <td class="app-why">{{or .Reason "—"}}</td>
+        </tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
+  {{if $d.Attempts}}
+  <section class="pb-dash__panel" data-span="12" aria-labelledby="attempts-title">
+    <div class="pb-dash__head"><h3 id="attempts-title">Attempts</h3><span class="pb-mono app-sub">{{len $d.Attempts}}</span></div>
+    <ol class="pb-timeline">
+      {{range $d.Attempts}}{{with .Day}}<li class="pb-timeline__day">{{.}}</li>{{end}}
+      <li class="pb-event" data-status="{{.Status}}"><span class="pb-event__mark"><span class="pb-icon pb-icon--status-{{.Status}}" aria-hidden="true"></span></span><p class="pb-event__title"><b>Attempt {{.N}}</b>{{with .Resolver}} via {{.}}{{end}}{{if eq .Status "info"}} is running{{else if eq .Status "down"}} failed{{else}} finished{{end}}</p><time class="pb-event__time" datetime="{{iso .StartedAt}}">{{clock .StartedAt}}</time>
+        {{if or .Error .MediaURL .Took}}<p class="pb-event__body">{{if .Took}}took {{.Took}}{{end}}{{with .MediaURL}} · <span class="pb-mono app-url" title="{{.}}">{{truncmid . 60}}</span>{{end}}{{with .Error}}<br>{{.}}{{end}}</p>{{end}}</li>
+      {{end}}
+    </ol>
+  </section>
+  {{end}}
+</div>
+{{end}}
+
+{{define "job.player"}}{{$d := .}}
+{{if $d.Player}}{{$p := $d.Player}}
+<section class="pb-dash__panel app-panel" aria-labelledby="player-title">
+  <div class="pb-dash__head"><h3 id="player-title">Play</h3><a class="pb-btn pb-btn--sm" href="{{$p.Download}}">{{template "pb.icon" "download"}}Download</a></div>
+  {{if $p.Audio}}
+  <figure class="pb-player pb-player--audio" data-player aria-label="{{$p.Name}}"{{if $p.Duration}} data-duration="{{$p.Duration}}"{{end}}>
+    <div class="pb-player__head">{{template "pb.icon" "volume"}}<span class="pb-player__title">{{$p.Name}}</span></div>
+    <audio src="{{$p.URL}}" preload="metadata"></audio>
+  </figure>
+  {{else}}
+  <figure class="pb-player app-player" data-player data-vars="--pb-player-max-h:60vh" aria-label="{{$p.Name}}"{{if $p.Duration}} data-duration="{{$p.Duration}}"{{end}}>
+    <video src="{{$p.URL}}" preload="metadata" playsinline></video>
+  </figure>
+  {{end}}
+  <p class="app-sub">Streams from the library. If it will not play in the browser, download it.</p>
+</section>
+{{else if $d.Gone}}
+<div class="pb-notice" data-status="warn" role="status"><span class="pb-icon pb-icon--status-warn" aria-hidden="true"></span><p class="pb-notice__title">The file is no longer in the library</p><p class="pb-notice__body">It was moved or deleted after the download finished.</p></div>
+{{end}}
+{{end}}
