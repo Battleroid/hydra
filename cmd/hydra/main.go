@@ -125,6 +125,7 @@ func serve() error {
 		Resolve:     resolverAdapter(cfg, extractHooks()),
 		Download:    downloaderAdapter(cfg),
 		RemoveFile:  lib.Remove,
+		DiscardWork: discardWork(cfg),
 		IsExpired:   isExpired,
 		IsPermanent: isPermanent,
 		Pool:        poolOpener(pool, cfg),
