@@ -118,6 +118,9 @@ type Options struct {
 	Resolve    Resolver
 	Download   Downloader
 	RemoveFile func(rel string) error // deletes a library file (Delete with removeFile)
+	// DiscardWork drops what a failed attempt kept for resuming (the media work
+	// folder); Delete calls it for a job that is not running.
+	DiscardWork func(j *core.Job)
 
 	// IsExpired reports whether a download error means the media URL went
 	// stale (401/403/404/410), so re-resolving from the page may fix it.
@@ -915,6 +918,9 @@ func (m *Manager) Cancel(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if m.o.DiscardWork != nil && j.Status != core.StatusDone && j.Status != core.StatusSkipped {
+		m.o.DiscardWork(j) // a canceled job will not resume
+	}
 	if j.Status.Terminal() {
 		return nil
 	}
@@ -946,6 +952,8 @@ func (m *Manager) Delete(ctx context.Context, id string, removeFile bool) error 
 	m.mu.Unlock()
 	if r != nil {
 		r.cancel(errDeleted)
+	} else if m.o.DiscardWork != nil {
+		m.o.DiscardWork(j)
 	}
 	if removeFile && j.DestPath != "" && (j.Status == core.StatusDone || j.Status == core.StatusSkipped) && m.o.RemoveFile != nil {
 		if err := m.o.RemoveFile(j.DestPath); err != nil && !errors.Is(err, core.ErrNotFound) {

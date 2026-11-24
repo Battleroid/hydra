@@ -28,6 +28,7 @@ type Proxy struct {
 	ln         net.Listener
 	user, pass string
 	localIP    string
+	target     string // WithTarget: every connection goes here instead
 
 	bytes    atomic.Int64 // relayed to clients
 	conns    atomic.Int64
@@ -48,6 +49,10 @@ func WithAuth(user, pass string) Option { return func(p *Proxy) { p.user, p.pass
 
 // WithLocalIP makes the proxy dial targets from ip (e.g. "127.0.0.12").
 func WithLocalIP(ip string) Option { return func(p *Proxy) { p.localIP = ip } }
+
+// WithTarget sends every tunnel to addr whatever the client asked for, like a
+// proxy that intercepts TLS with its own server.
+func WithTarget(addr string) Option { return func(p *Proxy) { p.target = addr } }
 
 // NewHTTP starts an HTTP proxy that tunnels CONNECT and forwards absolute-URI
 // requests. It stops when the test ends.
@@ -163,6 +168,9 @@ func (p *Proxy) dial(addr string) (net.Conn, error) {
 	p.mu.Lock()
 	p.targets = append(p.targets, addr)
 	p.mu.Unlock()
+	if p.target != "" {
+		addr = p.target
+	}
 	return d.Dial("tcp", addr)
 }
 

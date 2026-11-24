@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -81,6 +82,10 @@ func (r *rateLimiter) wait(ctx context.Context, n int) error {
 /* HTTP client                                                         */
 /* ------------------------------------------------------------------ */
 
+// testTLS replaces the TLS client config of every transport (tests trust a
+// local CA with it). nil in production.
+var testTLS *tls.Config
+
 // newTransport builds a proxy-aware transport. "" means direct: environment
 // proxies are deliberately ignored.
 func newTransport(proxy string) (*http.Transport, error) {
@@ -97,6 +102,9 @@ func newTransport(proxy string) (*http.Transport, error) {
 		ResponseHeaderTimeout: 60 * time.Second,
 		ExpectContinueTimeout: 2 * time.Second,
 		ForceAttemptHTTP2:     true,
+	}
+	if testTLS != nil {
+		transport.TLSClientConfig = testTLS.Clone()
 	}
 	switch {
 	case pc == nil:

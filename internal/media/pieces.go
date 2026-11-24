@@ -27,12 +27,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,29 +63,34 @@ type pieceSet struct {
 	base     *fetcher
 	credHost string // the media URL's host; credentials go to its domain only
 	timeout  time.Duration
-	tries    int
 
 	next atomic.Int64 // piece ids for segments
 
 	mu       sync.Mutex
 	clients  map[string]*http.Client
 	trs      []*http.Transport
-	ok       int // pieces that got through a pool proxy
-	failures int // failed tries, for log throttling
+	ok       int                 // pieces that got through a pool proxy
+	tlsOK    map[string]bool     // hosts whose certificate verified in this job
+	suspects map[string][]string // host -> proxies that failed its certificate first
+	failures int                 // failed tries, for log throttling
 }
 
 func newPieceSet(j *Job, base *fetcher) *pieceSet {
 	ps := &pieceSet{
 		j: j, ch: j.spec.Pieces, base: base,
-		timeout: j.spec.PieceTimeout,
-		tries:   retryCount(j.spec.RetryLimit) + 3,
-		clients: map[string]*http.Client{},
+		timeout:  j.spec.PieceTimeout,
+		tlsOK:    map[string]bool{},
+		suspects: map[string][]string{},
+		clients:  map[string]*http.Client{},
 	}
 	if ps.timeout <= 0 {
 		ps.timeout = defaultPieceTimeout
 	}
 	if u, err := url.Parse(j.spec.URL); err == nil {
 		ps.credHost = u.Hostname()
+		if u.Scheme == "https" {
+			ps.tlsOK[strings.ToLower(u.Hostname())] = true // the job's own route got it first
+		}
 	}
 	return ps
 }
@@ -283,6 +292,8 @@ func (t *pieceTry) finish(parent context.Context, err error, n int64) {
 	switch {
 	case parent.Err() != nil, errors.Is(err, errNoVerdict):
 		t.report(false, n, PieceCanceled)
+	case errors.Is(err, errTampered):
+		t.report(false, n, PieceTampered)
 	case err == nil:
 		t.report(true, n, http.StatusOK)
 	default:
@@ -325,13 +336,120 @@ func (ps *pieceSet) succeeded() {
 	ps.mu.Unlock()
 }
 
-// retryWait backs off before a retry that lands on the same proxy again (the
-// chooser had no other); a retry on a fresh proxy goes straight away.
-func (ps *pieceSet) retryWait(ctx context.Context, t *pieceTry, last string, attempt int) error {
-	if attempt == 0 || t.proxy != last {
+// Per-piece retry budget. A piece keeps going to other proxies while the
+// chooser can supply them (it tops up from the pool, and only gives up when
+// nothing can be leased within the lease timeout), up to maxPieceTries
+// counted tries. A try through a proxy that intercepts TLS or could not even
+// be reached costs nothing (the chooser drops such proxies), up to
+// maxPieceTotal tries in all. A retry that lands on the same proxy again
+// (there was no other) waits with backoff and is held to the job's retry
+// limit.
+const (
+	maxPieceTries = 30
+	maxPieceTotal = 100
+)
+
+var errSameProxy = errors.New("no other proxy to retry through")
+
+type budget struct {
+	counted, total, same, sameMax int
+	last                          string
+}
+
+func (ps *pieceSet) newBudget() *budget { return &budget{sameMax: retryCount(ps.j.spec.RetryLimit)} }
+
+func (b *budget) more() bool { return b.counted < maxPieceTries && b.total < maxPieceTotal }
+
+// wait backs off before a retry on the proxy the last try used.
+func (b *budget) wait(ctx context.Context, ps *pieceSet, t *pieceTry) error {
+	if b.total == 0 || t.proxy != b.last {
+		b.same = 0
 		return nil
 	}
-	return ps.base.sleepBackoff(ctx, attempt)
+	b.same++
+	if b.same > b.sameMax {
+		return errSameProxy
+	}
+	return ps.base.sleepBackoff(ctx, b.same)
+}
+
+// spend books a finished try.
+func (b *budget) spend(t *pieceTry, err error) {
+	b.total++
+	b.last = t.proxy
+	if !freeTry(err) {
+		b.counted++
+	}
+}
+
+// freeTry: the proxy, not the piece, failed outright.
+func freeTry(err error) bool {
+	if isTampered(err) {
+		return true
+	}
+	msg := err.Error()
+	for _, s := range []string{"is not reachable", "proxyconnect", "proxy could not reach"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// isTampered reports a certificate that failed to verify.
+func isTampered(err error) bool {
+	var cv *tls.CertificateVerificationError
+	var ua x509.UnknownAuthorityError
+	var he x509.HostnameError
+	var ci x509.CertificateInvalidError
+	return errors.As(err, &cv) || errors.As(err, &ua) || errors.As(err, &he) || errors.As(err, &ci)
+}
+
+// tamper decides what a certificate failure through a proxy means. When the
+// host has verified in this job (the job's own route fetched it, or a pool
+// proxy got a piece from it over TLS), the proxy is intercepting: it is
+// reported PieceTampered and banned. Otherwise it may be the site's own
+// certificate, so it carries no verdict yet; if the host later verifies,
+// the proxy is banned then (Penalizer).
+func (ps *pieceSet) tamper(t *pieceTry, rawURL string) error {
+	host := hostOf(rawURL)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.tlsOK[host] {
+		return errTampered
+	}
+	if !slices.Contains(ps.suspects[host], t.proxy) {
+		ps.suspects[host] = append(ps.suspects[host], t.proxy)
+	}
+	return errNoVerdict
+}
+
+var errTampered = errors.New("TLS interception")
+
+// verified notes a host whose certificate checked out through a proxy, and
+// bans the proxies that had failed it.
+func (ps *pieceSet) verified(rawURL string) {
+	if !strings.HasPrefix(strings.ToLower(rawURL), "https:") {
+		return
+	}
+	host := hostOf(rawURL)
+	ps.mu.Lock()
+	ps.tlsOK[host] = true
+	sus := ps.suspects[host]
+	delete(ps.suspects, host)
+	ps.mu.Unlock()
+	if pz, ok := ps.ch.(Penalizer); ok {
+		for _, p := range sus {
+			pz.Penalize(p, PieceTampered)
+		}
+	}
+}
+
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return strings.ToLower(u.Hostname())
+	}
+	return ""
 }
 
 /* --- byte ranges (direct) ------------------------------------------- */
@@ -344,10 +462,10 @@ func (ps *pieceSet) retryWait(ctx context.Context, t *pieceTry, last string, att
 func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, start, end, total int64, w io.WriterAt, reset func() error) (int64, error) {
 	var done int64
 	var lastErr error
-	last := ""
 	what := fmt.Sprintf("part %d", piece+1)
 	var refused refusals
-	for attempt := 0; attempt < ps.tries; attempt++ {
+	b := ps.newBudget()
+	for attempt := 0; b.more(); attempt++ {
 		if err := ctx.Err(); err != nil {
 			return done, err
 		}
@@ -355,11 +473,13 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		if err != nil {
 			return done, joinTry(lastErr, err)
 		}
-		if err := ps.retryWait(ctx, t, last, attempt); err != nil {
-			t.finish(ctx, err, 0)
+		if err := b.wait(ctx, ps, t); err != nil {
+			t.finish(ctx, errNoVerdict, 0)
+			if errors.Is(err, errSameProxy) && lastErr != nil {
+				return done, lastErr
+			}
 			return done, err
 		}
-		last = t.proxy
 		if end < 0 && done > 0 {
 			ps.base.uncount(done)
 			if err := reset(); err != nil {
@@ -371,21 +491,23 @@ func (ps *pieceSet) copyRange(ctx context.Context, piece int, rawURL string, sta
 		n, err := ps.fetchRange(t, rawURL, start+done, end, total, w)
 		done += n
 		err = t.cause(err)
-		t.finish(ctx, ps.verdict(err), n)
+		t.finish(ctx, ps.judge(t, rawURL, err), n)
 		if err == nil {
 			ps.succeeded()
+			ps.verified(rawURL)
 			ps.settle(&refused)
 			return done, nil
 		}
 		if ctx.Err() != nil {
 			return done, ctx.Err()
 		}
+		b.spend(t, err)
 		if stop := ps.failed(what, t, err, &refused); stop != nil {
 			return done, stop
 		}
 		lastErr = err
 	}
-	return done, lastErr
+	return done, fmt.Errorf("gave up after %d tries through pool proxies: %w", b.total, lastErr)
 }
 
 // fetchRange is one try: [at, end] (or the whole file when end < 0).
@@ -474,10 +596,30 @@ func (ps *pieceSet) pieceSize(size int64) int64 {
 }
 
 // downloadSpread fetches a direct file as byte-range parts spread over pool
-// proxies, at most width() at once, each into its place in dest.
+// proxies, at most width() at once, each into its place in dest. Finished
+// parts are recorded in the work folder, so a later Run of the same job
+// resumes with the rest (resume.go).
 func downloadSpread(j *Job, ps *pieceSet, rawURL, dest string, size int64) (err error) {
-	file, err := os.Create(dest)
+	dir := filepath.Dir(dest)
+	st := loadParts(dir, urlPath(rawURL), size, dest)
+	var file *os.File
+	if st != nil {
+		file, err = os.OpenFile(dest, os.O_RDWR, 0)
+	} else {
+		st = &partsState{Path: urlPath(rawURL), Size: size, PartSize: ps.pieceSize(size)}
+		st.Done = make([]bool, st.parts())
+		file, err = os.Create(dest)
+		if err == nil {
+			err = file.Truncate(size)
+		}
+		if err == nil {
+			err = st.save(dir)
+		}
+	}
 	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
 		return err
 	}
 	defer func() {
@@ -485,25 +627,41 @@ func downloadSpread(j *Job, ps *pieceSet, rawURL, dest string, size int64) (err 
 			err = cerr
 		}
 	}()
-	if err := file.Truncate(size); err != nil {
-		return err
+	partSize, parts := st.PartSize, st.parts()
+	have, haveParts := st.doneBytes()
+	if haveParts > 0 {
+		j.addBytes(int(have))
+		j.logf("info", "resuming: %d of %d parts (%s) are already downloaded", haveParts, parts, humanSize(have))
 	}
-	partSize := ps.pieceSize(size)
-	parts := int((size + partSize - 1) / partSize)
-	width := min(ps.width(), parts)
+	width := min(ps.width(), parts-haveParts)
 	j.logf("info", "spreading %s over pool proxies: %d parts of %s, %d at a time", humanSize(size), parts, humanSize(partSize), width)
+
+	var smu sync.Mutex
+	finished := func(i int) error {
+		smu.Lock()
+		defer smu.Unlock()
+		if err := file.Sync(); err != nil { // the data before the record of it
+			return err
+		}
+		st.Done[i] = true
+		return st.save(dir)
+	}
 
 	ctx, cancel := context.WithCancel(j.ctx)
 	defer cancel()
 	idx := make(chan int)
 	errCh := make(chan error, parts)
 	var wg sync.WaitGroup
-	for range width {
+	for range max(width, 1) {
 		wg.Go(func() {
 			for i := range idx {
 				start := int64(i) * partSize
 				end := min(start+partSize, size) - 1
-				if _, err := ps.copyRange(ctx, i, rawURL, start, end, size, file, nil); err != nil {
+				_, err := ps.copyRange(ctx, i, rawURL, start, end, size, file, nil)
+				if err == nil {
+					err = finished(i)
+				}
+				if err != nil {
 					errCh <- fmt.Errorf("part %d/%d: %w", i+1, parts, err)
 					cancel()
 				}
@@ -512,6 +670,9 @@ func downloadSpread(j *Job, ps *pieceSet, rawURL, dest string, size int64) (err 
 	}
 feed:
 	for i := range parts {
+		if st.Done[i] {
+			continue
+		}
 		select {
 		case idx <- i:
 		case <-ctx.Done():
@@ -582,9 +743,9 @@ func firstRealError(errCh <-chan error) error {
 func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]byte) ([]byte, error)) ([]byte, error) {
 	piece := int(ps.next.Add(1))
 	var lastErr error
-	last := ""
 	var refused refusals
-	for attempt := 0; attempt < ps.tries; attempt++ {
+	b := ps.newBudget()
+	for attempt := 0; b.more(); attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -592,19 +753,22 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		if err != nil {
 			return nil, joinTry(lastErr, err)
 		}
-		if err := ps.retryWait(ctx, t, last, attempt); err != nil {
-			t.finish(ctx, err, 0)
+		if err := b.wait(ctx, ps, t); err != nil {
+			t.finish(ctx, errNoVerdict, 0)
+			if errors.Is(err, errSameProxy) && lastErr != nil {
+				return nil, lastErr
+			}
 			return nil, err
 		}
-		last = t.proxy
 		data, n, err := ps.fetchSegment(t, seg)
 		if err == nil {
 			data, err = check(data)
 		}
 		err = t.cause(err)
-		t.finish(ctx, ps.verdict(err), n)
+		t.finish(ctx, ps.judge(t, seg.URL, err), n)
 		if err == nil {
 			ps.succeeded()
+			ps.verified(seg.URL)
 			ps.settle(&refused)
 			return data, nil
 		}
@@ -617,12 +781,22 @@ func (ps *pieceSet) segment(ctx context.Context, seg hlsSegment, check func([]by
 		if errors.Is(err, ErrDRM) {
 			return nil, err
 		}
+		b.spend(t, err)
 		if stop := ps.failed("segment "+shortURL(urlPath(seg.URL)), t, err, &refused); stop != nil {
 			return nil, stop
 		}
 		lastErr = err
 	}
-	return nil, lastErr
+	return nil, fmt.Errorf("gave up after %d tries through pool proxies: %w", b.total, lastErr)
+}
+
+// judge is what a finished try reports: refusals and unverified certificate
+// failures carry no verdict yet, interception is reported as tampering.
+func (ps *pieceSet) judge(t *pieceTry, rawURL string, err error) error {
+	if err != nil && isTampered(err) {
+		return ps.tamper(t, rawURL)
+	}
+	return ps.verdict(err)
 }
 
 func (ps *pieceSet) fetchSegment(t *pieceTry, seg hlsSegment) ([]byte, int64, error) {

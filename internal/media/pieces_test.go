@@ -33,13 +33,14 @@ type testChooser struct {
 	cond     *sync.Cond
 	inflight map[string]int
 	maxSeen  map[string]int
+	picks    map[string]int
 	last     map[int]string
 	oks      map[string]int
 	fails    map[string][]int
 }
 
 func newTestChooser(perProxy int, proxies ...*proxytest.Proxy) *testChooser {
-	c := &testChooser{perProxy: perProxy, inflight: map[string]int{}, maxSeen: map[string]int{},
+	c := &testChooser{perProxy: perProxy, inflight: map[string]int{}, maxSeen: map[string]int{}, picks: map[string]int{},
 		last: map[int]string{}, oks: map[string]int{}, fails: map[string][]int{}}
 	for _, p := range proxies {
 		c.proxies = append(c.proxies, p.URL())
@@ -62,12 +63,13 @@ func (c *testChooser) Pick(ctx context.Context, piece, attempt int) (string, fun
 			if c.inflight[p] >= c.perProxy || (p == c.last[piece] && len(c.proxies) > 1) {
 				continue
 			}
-			if best == "" || c.inflight[p] < c.inflight[best] {
+			if best == "" || c.inflight[p] < c.inflight[best] || (c.inflight[p] == c.inflight[best] && c.picks[p] < c.picks[best]) {
 				best = p
 			}
 		}
 		if best != "" {
 			c.inflight[best]++
+			c.picks[best]++
 			c.maxSeen[best] = max(c.maxSeen[best], c.inflight[best])
 			c.last[piece] = best
 			once := sync.Once{}
@@ -303,7 +305,7 @@ func TestSpreadRejectsWrongRangeAndForeignBytes(t *testing.T) {
 	defer liar.Close()
 	good := proxytest.NewHTTP(t)
 	ch := &testChooser{perProxy: 2, proxies: []string{"http://" + liar.Listener.Addr().String(), good.URL()},
-		inflight: map[string]int{}, maxSeen: map[string]int{}, last: map[int]string{}, oks: map[string]int{}, fails: map[string][]int{}}
+		inflight: map[string]int{}, maxSeen: map[string]int{}, picks: map[string]int{}, last: map[int]string{}, oks: map[string]int{}, fails: map[string][]int{}}
 	ch.cond = sync.NewCond(&ch.mu)
 	res, _ := runJob(t, Spec{
 		Kind: core.KindDirect, URL: honest.URL + "/file.mp4", OutputDir: t.TempDir(), Filename: "f", Ext: "mp4",

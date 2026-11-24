@@ -292,3 +292,14 @@ func redactProxy(p string) string {
 	}
 	return u.String()
 }
+
+// discardWork removes the work folder a failed attempt kept beside the
+// job's destination for resuming (queue: Delete, Cancel).
+func discardWork(cfg config.Config) func(*core.Job) {
+	return func(j *core.Job) {
+		if j.DestPath == "" {
+			return
+		}
+		media.DiscardWorkDir(filepath.Join(cfg.Library, filepath.FromSlash(path.Dir(j.DestPath))), j.ID)
+	}
+}

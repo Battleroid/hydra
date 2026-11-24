@@ -148,7 +148,7 @@ hydra can spread downloads over many proxies, typically free public ones. It is 
 | Mode | What happens |
 |---|---|
 | `single` | One healthy proxy is leased for the job, and **both the resolve and the download** go through it, because signed links are often tied to the IP that fetched the page. Segment concurrency is held to `HYDRA_POOL_PER_PROXY`. |
-| `spread` | The resolve goes direct, or through `HYDRA_PROXY`. Then `HYDRA_POOL_SPREAD` proxies are leased, and the download's pieces are spread over them, with at most `HYDRA_POOL_PER_PROXY` in flight on each. Pieces are 4–16 MiB byte ranges of a file, or HLS/DASH segments. A failed piece is retried on a different proxy, and a range resumes where it stopped. A proxy that fails 3 times in a row is dropped from the job and replaced from the pool. A file whose server does not support ranges goes through one proxy at a time. |
+| `spread` | The resolve goes direct, or through `HYDRA_PROXY`. Then `HYDRA_POOL_SPREAD` proxies are leased, and the download's pieces are spread over them, with at most `HYDRA_POOL_PER_PROXY` in flight on each. Pieces are 4–16 MiB byte ranges of a file, or HLS/DASH segments. A failed piece is retried on a different proxy, and a range resumes where it stopped. A piece keeps going while the pool can supply fresh proxies, up to 30 counted tries; tries through proxies that could not be reached or that intercept TLS are free. If an attempt still fails, the finished parts (and, for HLS/DASH, the segments already written) stay in the work folder, and the next attempt continues from them. Cancel and delete remove the folder; otherwise the stale sweep removes it after 24 h. A proxy that fails 3 times in a row is dropped from the job and replaced from the pool. A file whose server does not support ranges goes through one proxy at a time. |
 
 If `HYDRA_POOL_DEFAULT` is `single`, a rule with its own `proxy:` keeps that proxy. If the default is `spread`, such a rule resolves through its proxy and spreads only the pieces.
 
@@ -158,6 +158,7 @@ If `HYDRA_POOL_DEFAULT` is `single`, a rule with its own `proxy:` keeps that pro
 - HTTPS goes through CONNECT tunnels, so TLS is end to end. Pieces only carry Cookie and Authorization over HTTPS, to the media URL's own domain.
 - Every range answer must be a 206 with exactly the Content-Range that was asked for. Plain-HTTP pieces that start a file or segment must start with a media signature.
 - A piece try that receives nothing for 30 s is abandoned and retried.
+- A certificate that fails to verify through a proxy, on a host that verified through the job's own route or another proxy, means the proxy intercepts TLS. The proxy is marked dead at once with "TLS interception" and left out of scheduled checks; only a manual re-check clears it.
 
 In `single` mode, the page fetch, the manifests and keys also go through the proxy, with the cookies the page needs. Use it only for sites where that is acceptable, or where the media is HTTPS. A proxy with a password does not work with the headless-Chrome stage, and yt-dlp receives the proxy password on its command line inside the container.
 - Proxy passwords never appear in job logs, the UI or the API. They are stored in the database, like `HYDRA_PROXY` is in the environment.

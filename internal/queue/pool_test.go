@@ -198,3 +198,32 @@ func TestSessionReleasedOnCancelAndRefusedWithoutPool(t *testing.T) {
 		t.Fatalf("no-pool job: %+v", failed)
 	}
 }
+
+func TestDeleteAndCancelDiscardKeptWork(t *testing.T) {
+	var mu sync.Mutex
+	var discarded []string
+	h := newHarness(t, func(o *Options) {
+		o.DiscardWork = func(j *core.Job) { mu.Lock(); discarded = append(discarded, j.ID); mu.Unlock() }
+		o.MaxAttempts = 1
+	})
+	h.setDL(func(_ string, _ DownloadInput, _ Sink) Download {
+		return &fakeDL{run: func(context.Context) (DownloadResult, error) { return DownloadResult{}, errors.New("network down") }}
+	})
+	ctx := context.Background()
+	_ = h.m.Start(ctx)
+	a, _ := h.m.Submit(ctx, core.Request{PageURL: "https://site.test/v/1"})
+	b, _ := h.m.Submit(ctx, core.Request{PageURL: "https://site.test/v/2"})
+	waitStatus(t, h.m, a.ID, core.StatusFailed)
+	waitStatus(t, h.m, b.ID, core.StatusFailed)
+	if err := h.m.Cancel(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Delete(ctx, b.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(discarded, ",") != a.ID+","+b.ID {
+		t.Fatalf("discarded %v", discarded)
+	}
+}

@@ -636,3 +636,47 @@ func TestChooserPenalizeAndNoTopUp(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 }
+
+// A proxy caught intercepting TLS is dead at once, stays out of scheduled
+// checks (it would pass the check URL it chooses not to intercept), and the
+// ban survives a restart; only a manual re-check can clear it.
+func TestTamperedProxyIsBannedAtOnce(t *testing.T) {
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	p := healthyPool(t, 2, Options{Store: st, PerProxy: 1})
+	ls, _ := p.Lease(context.Background(), 1, "")
+	var logs []string
+	c := p.NewChooser(ls, "", ChooserOptions{Logf: func(_, m string) { logs = append(logs, m) }})
+	u, rep, _ := c.Pick(context.Background(), 1, 0)
+	rep(false, 0, StatusTampered)
+	c.Penalize(u, StatusTampered) // a second report is not a second log line
+	if len(logs) != 1 || !strings.Contains(logs[0], "intercepts TLS") {
+		t.Fatalf("logs %v", logs)
+	}
+	c.Close()
+	check := func(p *Pool) *proxy {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		px := p.proxies[ls[0].px.id]
+		if px.state != StateDead || !px.tampered || !strings.HasPrefix(px.lastErr, "TLS interception") {
+			t.Fatalf("after tamper: %s %v %q", px.state, px.tampered, px.lastErr)
+		}
+		if p.due(px, time.Now().Add(48*time.Hour)) || px.leasable(time.Now().Add(48*time.Hour)) {
+			t.Fatal("a banned proxy is checked or leased again by itself")
+		}
+		return px
+	}
+	check(p)
+	p.Close()
+	p2, _ := New(context.Background(), Options{Store: st})
+	px := check(p2)
+	_ = p2.Check([]string{px.id})
+	p2.mu.Lock()
+	defer p2.mu.Unlock()
+	if !p2.due(px, time.Now()) {
+		t.Fatal("a manual re-check should still run")
+	}
+}

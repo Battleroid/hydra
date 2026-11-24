@@ -228,7 +228,7 @@ func TestOrderedWriterWindowIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = out.Close() }()
-	if err := downloadSegments(j, testFetcher(t, 0), segs, newKeyCache(), out); err != nil {
+	if err := downloadSegments(j, testFetcher(t, 0), segs, newKeyCache(), out, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(out.Name())

@@ -254,7 +254,9 @@ func (j *Job) emitProgress(speed float64) { j.sink.Progress(j.snapshot(speed)) }
 // Run downloads the spec and blocks until the file is in place, the job
 // fails, or ctx is canceled (ErrCanceled). Progress is reported about every
 // 500ms; no Sink call happens after Run returns. On failure the reserved
-// output name and the work folder are removed before Run returns.
+// output name is freed before Run returns; the work folder is removed too,
+// unless the failure is retryable: then it stays for the next Run with the
+// same job id to resume from (DiscardWorkDir drops it).
 func (j *Job) Run(ctx context.Context) (res Result, err error) {
 	if !j.ranOnce.CompareAndSwap(false, true) {
 		return Result{}, errors.New("job already ran")
@@ -271,7 +273,7 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 	// settle tidies up before Run returns, so a caller that hears about a
 	// failure finds no stray work folder and its old name free for a retry.
 	settled := false
-	settle := func(ok bool) {
+	settle := func(ok, keepWork bool) {
 		if settled {
 			return
 		}
@@ -283,7 +285,11 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 			j.pieces.close()
 		}
 		j.claimed = ""
-		releaseWorkDir(j.tmpDir)
+		if keepWork {
+			detachWorkDir(j.tmpDir) // finished parts wait for the next attempt
+		} else {
+			releaseWorkDir(j.tmpDir)
+		}
 		j.tmpDir = ""
 		close(stop)
 		wg.Wait()
@@ -291,7 +297,7 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 
 	defer func() {
 		if r := recover(); r != nil {
-			settle(false)
+			settle(false, false)
 			res, err = Result{}, fmt.Errorf("internal error: %v", r)
 		}
 	}()
@@ -299,17 +305,23 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 	outPath, err := j.dispatch()
 	if err != nil {
 		if errors.Is(err, errSkipExisting) {
-			settle(true)
+			settle(true, false)
 			j.logf("info", "%s exists; skipped", outPath)
 			return Result{Path: outPath, Skipped: true}, nil
 		}
-		settle(false)
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrCanceled) {
+		canceled := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrCanceled)
+		// A retryable failure keeps the work folder, so the next Run of this
+		// job id resumes (see resume.go). Cancel, delete and DRM do not.
+		// Only when there is recorded progress to resume, and not for a mux
+		// failure (ffmpeg would fail the same way again).
+		keep := !canceled && !errors.Is(err, ErrDRM) && j.stage() != StageMuxing && hasProgress(j.tmpDir)
+		settle(false, keep)
+		if canceled {
 			return Result{}, ErrCanceled
 		}
 		return Result{}, err
 	}
-	settle(true)
+	settle(true, false)
 
 	var size int64
 	if st, e := os.Stat(outPath); e == nil {
