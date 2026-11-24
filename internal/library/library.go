@@ -19,8 +19,8 @@ import (
 
 // Errors. All wrap a core sentinel where one fits so the API can map them.
 var (
-	ErrExists   = errors.New("destination exists")
-	ErrNotEmpty = errors.New("directory not empty")
+	ErrExists   = fmt.Errorf("%w: destination exists", core.ErrInvalid)
+	ErrNotEmpty = fmt.Errorf("%w: directory not empty", core.ErrInvalid)
 )
 
 // FS is a web.Library over a directory.

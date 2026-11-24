@@ -541,3 +541,20 @@ func TestPreviewErrors(t *testing.T) {
 		t.Fatalf("default ext: %+v", p)
 	}
 }
+
+func TestMissingVarsViaDollar(t *testing.T) {
+	for _, dest := range []string{`a{{ $.nope }}b`, `a{{ with .title }}{{ $.nope }}{{ end }}b`, `a{{ .nope }}b`} {
+		rs := mustParse(t, "rules:\n  - name: default\n    dest: '"+dest+"'\n")
+		rel, _ := render(t, rs, "https://a.com/", "t", nil, map[string]string{"ext": "mp4"})
+		if rel != "ab.mp4" {
+			t.Errorf("%s -> %q", dest, rel)
+		}
+	}
+}
+
+func TestErrorsWrapInvalid(t *testing.T) {
+	_, err := Parse([]byte("rules: ["))
+	if !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("err=%v", err)
+	}
+}

@@ -342,3 +342,9 @@ func TestRootIsSymlinkResolved(t *testing.T) {
 		t.Fatalf("a symlinked root must still work: %v", err)
 	}
 }
+
+func TestSentinelsWrapInvalid(t *testing.T) {
+	if !errors.Is(ErrExists, core.ErrInvalid) || !errors.Is(ErrNotEmpty, core.ErrInvalid) {
+		t.Fatal("sentinels must wrap core.ErrInvalid")
+	}
+}

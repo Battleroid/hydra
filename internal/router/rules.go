@@ -38,6 +38,9 @@ type Error struct {
 	Msg   string
 }
 
+// Unwrap lets callers map a rejected rule file to core.ErrInvalid (HTTP 400).
+func (e *Error) Unwrap() error { return core.ErrInvalid }
+
 func (e *Error) Error() string {
 	var b strings.Builder
 	b.WriteString("rules")
@@ -335,6 +338,10 @@ func topFields(t *template.Template) []string {
 		case *parse.CommandNode:
 			for _, a := range x.Args {
 				walk(a)
+			}
+		case *parse.VariableNode:
+			if len(x.Ident) > 1 && x.Ident[0] == "$" {
+				set[x.Ident[1]] = true
 			}
 		case *parse.FieldNode:
 			if len(x.Ident) > 0 {
