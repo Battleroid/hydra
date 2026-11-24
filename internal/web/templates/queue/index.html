@@ -15,15 +15,31 @@ with it); "queue.stats" is the tiles and the storage bar.
       hx-get="/" hx-target="#jobs-results" hx-push-url="true" hx-trigger="submit" hx-sync="this:replace">
       <div class="pb-toolbar app-toolbar-wrap">
         <div class="pb-qf app-grow" data-qf data-value="{{$d.Q}}">
-          <div class="pb-qf__box">{{template "pb.icon" "filter"}}<input placeholder="status:failed host:example.com words" aria-label="Filter downloads" autocomplete="off" spellcheck="false"></div>
+          <div class="pb-qf__box">{{template "pb.icon" "filter"}}<input placeholder="status:failed host:example.com size:>1g words" aria-label="Filter downloads" autocomplete="off" spellcheck="false"></div>
           <ul class="pb-qf__menu" hidden></ul>
           <script type="application/json">{{$d.Schema}}</script>
         </div>
+        <button type="button" class="pb-tiptoggle" popovertarget="filter-help" aria-label="Filter syntax">{{template "pb.icon" "status-info"}}</button>
         <input type="hidden" name="q" value="{{$d.Q}}" data-qf-value>
         <label class="pb-choice app-hidden-toggle"><input type="checkbox" class="pb-switch" name="hidden" value="1"{{if $d.ShowHidden}} checked{{end}} data-hidden-toggle>Hidden</label>
         <noscript><button class="pb-btn pb-btn--sm" type="submit">Apply</button></noscript>
       </div>
     </form>
+
+    <div class="pb-popover app-filter-help" id="filter-help" popover role="dialog" aria-label="Filter syntax">
+      <p class="pb-popover__title">Filtering the queue</p>
+      <p>Type a key and a value, or just words. Keys combine; a comma lists alternatives. Put <code class="pb-mono">-</code> in front to leave a match out.</p>
+      <dl class="pb-dl app-help-keys">
+        <div><dt>status</dt><dd class="pb-mono"><span class="app-help-eg">status:failed</span> <span class="app-help-eg">status:queued,paused</span> <span class="app-help-eg">status:active</span></dd></div>
+        <div><dt>host</dt><dd class="pb-mono"><span class="app-help-eg">host:example.com</span> <span class="app-help-eg">-host:x.com</span></dd></div>
+        <div><dt>rule</dt><dd class="pb-mono"><span class="app-help-eg">rule:default</span></dd></div>
+        <div><dt>kind</dt><dd class="pb-mono"><span class="app-help-eg">kind:hls</span> <span class="app-help-eg">kind:dash</span> <span class="app-help-eg">kind:direct</span></dd></div>
+        <div><dt>added</dt><dd class="pb-mono"><span class="app-help-eg">added:today</span> <span class="app-help-eg">added:7d</span> <span class="app-help-eg">added:&gt;2026-11-20</span> <span class="app-help-eg">added:&lt;2026-11-20</span> <span class="app-help-eg">added:2026-11-20..2026-11-23</span></dd></div>
+        <div><dt>size</dt><dd class="pb-mono"><span class="app-help-eg">size:&gt;1g</span> <span class="app-help-eg">size:&lt;500m</span> <span class="app-help-eg">size:1g..2g</span></dd></div>
+        <div><dt>words</dt><dd class="pb-mono"><span class="app-help-eg">lecture</span> <span class="app-help-eg">"two words"</span> <span class="app-help-eg">-draft</span></dd></div>
+      </dl>
+      <p>Days are the server's. Sizes use k, m, g and t as powers of 1000. Downloads with no size yet never match a size filter. Words are looked up in the title, page URL and destination.</p>
+    </div>
 
     <div id="jobs-results" aria-live="polite">{{template "jobs.results" $d}}</div>
 
@@ -73,21 +89,34 @@ with it); "queue.stats" is the tiles and the storage bar.
 
 {{/* What #jobs-results holds: the notes, the table, its footer. Call with a queueData. */}}
 {{define "jobs.results"}}{{$d := .}}
-<div hidden data-results data-total="{{$d.Total}}" data-page="{{$d.Page}}"></div>
+<div hidden data-results data-total="{{$d.Total}}" data-page="{{$d.Page}}" data-sort="{{$d.Sort}}" data-dir="{{if $d.Desc}}desc{{else}}asc{{end}}"></div>
+{{if $d.NonDefaultSort}}<input type="hidden" form="jobs-filter" name="sort" value="{{$d.Sort}}"><input type="hidden" form="jobs-filter" name="dir" value="{{if $d.Desc}}desc{{else}}asc{{end}}">{{end}}
 {{range $d.Notes}}{{template "pb.notice" (dict "status" "warn" "title" .)}}{{end}}
 {{if and (not $d.Rows) (not $d.Filtered)}}
 {{template "page.empty" (dict "icon" "download" "title" "Nothing in the queue" "body" "Add a page URL here, or send one from the userscript." "action" (dict "label" "Add downloads" "icon" "plus" "dialog" "add-dialog"))}}
 {{else}}
+<div class="app-sortbar">
+  <button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" popovertarget="sort-menu" aria-haspopup="menu" aria-label="Sort by {{$d.SortNow.Label}}, {{if $d.Desc}}descending{{else}}ascending{{end}}">{{template "pb.icon" "sort"}}{{$d.SortNow.Label}} {{$d.SortNow.Arrow}}</button>
+  <div class="pb-menu" role="menu" id="sort-menu" popover data-align="start" aria-label="Sort by">
+    {{range $d.SortMenu}}<button type="button" class="pb-menu__item" role="menuitemradio" aria-checked="{{.Active}}" data-sort="{{.Key}}" hx-get="{{.Href}}" hx-target="#jobs-results" hx-push-url="true">{{.Label}}{{if .Active}} {{.Arrow}}{{end}}</button>{{end}}
+  </div>
+</div>
 <div class="pb-tablescroll">
   <table class="pb-table pb-table--compact app-jobs">
     <thead><tr>
       <th class="pb-cell-check"><input type="checkbox" class="pb-check" aria-label="Select all on this page" data-check-all></th>
-      <th>Title</th><th class="app-hide-lg">Host</th><th class="app-hide-xs">Status</th><th class="app-hide-xs">Progress</th><th class="app-hide-lg">Destination</th><th class="app-hide-sm">Added</th>
+      {{template "jobs.th" (dict "h" (index $d.Heads "title") "class" "")}}
+      {{template "jobs.th" (dict "h" (index $d.Heads "host") "class" "app-hide-lg")}}
+      {{template "jobs.th" (dict "h" (index $d.Heads "status") "class" "app-hide-xs")}}
+      <th class="app-hide-xs">Progress</th>
+      {{template "jobs.th" (dict "h" (index $d.Heads "size") "class" "app-hide-md")}}
+      {{template "jobs.th" (dict "h" (index $d.Heads "dest") "class" "app-hide-lg")}}
+      {{template "jobs.th" (dict "h" (index $d.Heads "added") "class" "app-hide-sm")}}
       <th class="pb-cell-actions"><span class="pb-sr">Actions</span></th>
     </tr></thead>
     <tbody>
       {{range $d.Rows}}{{template "jobs.row" .}}{{else}}
-      {{template "page.emptyrow" (dict "cols" 8 "icon" "search" "title" "No downloads match" "body" "Clear the filter to see everything.")}}
+      {{template "page.emptyrow" (dict "cols" 9 "icon" "search" "title" "No downloads match" "body" "Clear the filter to see everything.")}}
       {{end}}
     </tbody>
   </table>
@@ -95,6 +124,9 @@ with it); "queue.stats" is the tiles and the storage bar.
 <div hx-boost="true" hx-target="#jobs-results" hx-push-url="true">{{template "table.foot" (dict "total" $d.Total "one" "download" "many" "downloads" "from" $d.From "to" $d.To "page" $d.Page "pages" $d.Pages "href" $d.PagerHref)}}</div>
 {{end}}
 {{end}}
+
+{{/* A sortable column header: aria-sort on the th and a button that asks the server for the table in that order. Call with (dict "h" sortHead "class" "..."). */}}
+{{define "jobs.th"}}{{with .h}}<th{{if $.class}} class="{{$.class}}"{{end}} aria-sort="{{.Aria}}"><button type="button" class="pb-th-sort" data-sort="{{.Key}}" hx-get="{{.Href}}" hx-target="#jobs-results" hx-push-url="true">{{.Label}}</button></th>{{end}}{{end}}
 
 {{/* One table row. Call with a jobRow. */}}
 {{define "jobs.row"}}<tr data-row data-id="{{.ID}}" data-status="{{.Status}}"{{if .Hidden}} class="app-row-muted"{{end}}>
@@ -106,6 +138,7 @@ with it); "queue.stats" is the tiles and the storage bar.
   <td class="pb-mono app-nowrap app-hide-lg">{{.Host}}</td>
   <td class="app-nowrap app-hide-xs" data-col="status">{{template "pb.badge" (dict "status" .Tone "text" .StatusWord)}}{{if .Hidden}} <span class="pb-mono app-sub">hidden</span>{{end}}</td>
   <td class="app-hide-xs app-prog-cell">{{template "jobs.progress" .}}</td>
+  <td class="pb-mono app-nowrap app-hide-md">{{if .Size}}{{bytes .Size}}{{else}}—{{end}}</td>
   <td class="pb-mono app-hide-lg app-dest"><span class="pb-truncate" title="{{.DestPath}}">{{or .DestPath "—"}}</span></td>
   <td class="pb-mono app-nowrap app-hide-sm">{{template "pb.time" .CreatedAt}}</td>
   <td class="pb-cell-actions">{{template "jobs.actions" .}}</td>
@@ -115,7 +148,7 @@ with it); "queue.stats" is the tiles and the storage bar.
 {{define "jobs.progress"}}{{if or .Active (and .CanResume (gt .Progress.Percent 0.0))}}<div class="app-prog" data-prog>
   <progress class="pb-progressbar" max="100"{{if or (gt .Progress.Percent 0.0) (ne (print .Status) "resolving")}} value="{{pct .Percent}}"{{end}} data-prog-bar aria-label="Progress">{{pct .Percent}}%</progress>
   <span class="pb-mono app-prog__meta"><span data-prog-pct>{{pct .Percent}}%</span>{{if .Active}} · <span data-prog-speed>{{rate .Progress.SpeedBps}}</span> · <span data-prog-eta>{{if gt .Progress.ETASeconds 0.0}}{{duration .Progress.ETASeconds}} left{{else}}{{.Progress.Stage}}{{end}}</span>{{end}}</span>
-</div>{{else if .Size}}<span class="pb-mono app-sub">{{bytes .Size}}</span>{{else}}<span class="app-sub">—</span>{{end}}{{end}}
+</div>{{else if .Size}}<span class="pb-mono app-sub app-prog-size">{{bytes .Size}}</span>{{else}}<span class="app-sub">—</span>{{end}}{{end}}
 
 {{/* A row's actions: the likeliest one inline, the rest in the menu. Handled by js/queue.js (data-job-action). */}}
 {{define "jobs.actions"}}<div class="app-row-actions">
