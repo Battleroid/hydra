@@ -307,12 +307,12 @@ func TestLibraryPage(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("library: %d", res.StatusCode)
 	}
-	mustContain(t, "library", body, "pb-files", `data-kind="folder"`, "Inbox", "Clips", `href="/library?path=Inbox"`, `data-lib-action="move"`, `id="move-dialog"`, `id="delete-form"`)
+	mustContain(t, "library", body, "pb-files", `data-kind="folder"`, "Inbox", "Clips", `data-href="/library?path=Inbox"`, `data-lib-action="move"`, `id="move-dialog"`, `data-lib-tree`, `data-fpreview`)
 	_, body = e.get("/library?path=Inbox", nil)
-	mustContain(t, "inbox", body, "Sample done.mp4", "notes.html", `href="/library/raw/Inbox/Sample%20done.mp4"`, `data-download="/library/raw/Inbox/Sample%20done.mp4?dl=1"`, `data-path="Inbox/notes.html"`, "20 B", "aria-current")
+	mustContain(t, "inbox", body, "Sample done.mp4", "notes.html", `data-href="/library/raw/Inbox/Sample%20done.mp4"`, `data-download="/library/raw/Inbox/Sample%20done.mp4?dl=1"`, `data-path="Inbox/notes.html"`, "20 B", "aria-current")
 	// A name with characters that matter in URLs round-trips.
 	_, body = e.get("/library?"+url.Values{"path": {"Clips/a#b"}}.Encode(), nil)
-	mustContain(t, "odd names", body, `href="/library/raw/Clips/a%23b/c%20d.mp4"`)
+	mustContain(t, "odd names", body, `data-href="/library/raw/Clips/a%23b/c%20d.mp4"`)
 	// Folders come first.
 	_, body = e.get("/library", nil)
 	if strings.Index(body, `data-name="Clips"`) > strings.Index(body, `data-name="Inbox"`) {
@@ -358,7 +358,15 @@ func TestLibraryMoveAndDelete(t *testing.T) {
 		t.Errorf("a refused move changed the library: %v", err)
 	}
 	// Delete.
-	res, _ = e.post("/library/delete", url.Values{"path": {"Clips/a#b", "Inbox/Sample done.mp4"}, "back": {"Inbox"}}, nil)
+	// A folder with files in it is only taken when the person confirmed it (recursive=1).
+	res, _ = e.post("/library/delete", url.Values{"path": {"Clips/a#b"}, "back": {"Inbox"}}, nil)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Errorf("delete non-empty: %d", res.StatusCode)
+	}
+	if _, err := e.lib.Stat("Clips/a#b/c d.mp4"); err != nil {
+		t.Fatal("a folder with files went without recursive=1")
+	}
+	res, _ = e.post("/library/delete", url.Values{"path": {"Clips/a#b", "Inbox/Sample done.mp4"}, "back": {"Inbox"}, "recursive": {"1"}}, nil)
 	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/library?path=Inbox" {
 		t.Errorf("delete: %d %q", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -427,7 +435,7 @@ func TestRulesPage(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	_, body := e.get("/rules", nil)
-	mustContain(t, "rules", body, `class="pb-code__input"`, "example-clips", `hx-post="/rules/preview"`, `hx-trigger="load, input changed delay:400ms"`, `name="url"`, `name="ext"`, `name="height"`, `/js/rules.js?v=`)
+	mustContain(t, "rules", body, `pb-code__input`, `data-rules-wrap`, `data-rules-snippet="title"`, "How a rule is chosen", "example-clips", `hx-post="/rules/preview"`, `hx-trigger="load, input changed delay:400ms"`, `name="url"`, `name="ext"`, `name="height"`, `/js/rules.js?v=`)
 
 	// Saving: invalid text keeps what was typed and says why; nothing is written.
 	bad := "rules:\n\t- name: x\n"
@@ -646,5 +654,87 @@ func TestMarkupInDataIsEscaped(t *testing.T) {
 			continue
 		}
 		mustNotContain(t, p, body, "<script>alert", "<img src=x", `onerror=alert(2)>`)
+	}
+}
+
+func TestLibraryPaneTreeAndTally(t *testing.T) {
+	e := newEnv(t)
+	seedBoard(e)
+	now := time.Now()
+	e.lib.Put("Clips/b/one.mp4", []byte("12345"), now)
+	e.lib.Put("Clips/b/two.mp4", []byte("123"), now)
+	e.lib.Put("Clips/b/deep/three.mp4", []byte("1"), now)
+	e.lib.Put("Clips/busy/.hydra-job1/part.ts", []byte("p"), now)
+	e.login()
+
+	// One folder is one fragment: the pane, not the page.
+	res, body := e.get("/library/folder?path=Clips%2Fb", map[string]string{"HX-Request": "true"})
+	if res.StatusCode != 200 || strings.Contains(body, "<html") {
+		t.Fatalf("folder fragment: %d", res.StatusCode)
+	}
+	mustContain(t, "pane", body, `data-lib-path="Clips/b"`, `data-name="one.mp4"`, `data-pkind="video"`, "1 folder · 2 files")
+
+	// The tree loads one level at a time.
+	_, body = e.get("/library/tree?path=Clips", nil)
+	mustContain(t, "tree", body, `data-path="Clips/b"`, `data-path="Clips/busy"`, `data-lazy`)
+	if strings.Contains(body, "one.mp4") {
+		t.Error("the tree lists files")
+	}
+	// A page load opens the way down to the folder it shows.
+	_, body = e.get("/library?path=Clips%2Fb", nil)
+	mustContain(t, "page tree", body, `data-path="Clips" aria-expanded="true"`, `data-path="Clips/b" aria-selected="true"`)
+
+	// The confirmation's numbers.
+	res, body = e.get("/library/tally?path=Clips%2Fb&path=Inbox%2Fnotes.html", nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("tally: %d %s", res.StatusCode, body)
+	}
+	var got struct {
+		Files, Dirs int
+		Bytes       int64
+		Busy        bool
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Files != 4 || got.Dirs != 2 || got.Bytes != 5+3+1+25 || got.Busy {
+		t.Errorf("tally = %+v", got)
+	}
+	_, body = e.get("/library/tally?path=Clips%2Fbusy", nil)
+	mustContain(t, "busy", body, `"busy":true`)
+	for _, q := range []string{"", "?path=..%2Fx", "?path=nowhere"} {
+		if res, _ = e.get("/library/tally"+q, nil); res.StatusCode < 400 {
+			t.Errorf("tally%s: %d", q, res.StatusCode)
+		}
+	}
+
+	// htmx delete answers with the refreshed pane and a toast.
+	hx := map[string]string{"HX-Request": "true"}
+	res, body = e.post("/library/delete", url.Values{"path": {"Clips/b"}, "back": {"Clips"}, "recursive": {"1"}}, hx)
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("HX-Trigger"), "Deleted 1 item") || !strings.Contains(body, `data-lib-path="Clips"`) || strings.Contains(body, `data-name="b"`) {
+		t.Errorf("hx delete: %d trig=%q", res.StatusCode, res.Header.Get("HX-Trigger"))
+	}
+	if _, err := e.lib.Stat("Clips/b/deep/three.mp4"); err == nil {
+		t.Error("recursive delete left files behind")
+	}
+	// A folder with a download in it is refused with the reason, and nothing is swapped.
+	res, body = e.post("/library/delete", url.Values{"path": {"Clips/busy"}, "back": {"Clips"}, "recursive": {"1"}}, hx)
+	if res.StatusCode != 200 || res.Header.Get("HX-Reswap") != "none" || body != "" || !strings.Contains(res.Header.Get("HX-Trigger"), "still writing") {
+		t.Errorf("busy delete: %d reswap=%q trig=%q", res.StatusCode, res.Header.Get("HX-Reswap"), res.Header.Get("HX-Trigger"))
+	}
+	if _, err := e.lib.Stat("Clips/busy/.hydra-job1/part.ts"); err != nil {
+		t.Error("a busy folder was deleted")
+	}
+	// The root cannot go, with or without the flag.
+	for _, p := range []string{"", "."} {
+		res, _ = e.post("/library/delete", url.Values{"path": {p}, "recursive": {"1"}}, hx)
+		if res.Header.Get("HX-Reswap") != "none" {
+			t.Errorf("deleting %q was not refused", p)
+		}
+	}
+	// A failed move keeps the page and its dialog.
+	res, body = e.post("/library/move", url.Values{"from": {"Inbox/ghost.mp4"}, "to": {"x.mp4"}, "back": {"Inbox"}}, hx)
+	if res.Header.Get("HX-Reswap") != "none" || body != "" {
+		t.Errorf("failed move: %d reswap=%q", res.StatusCode, res.Header.Get("HX-Reswap"))
 	}
 }

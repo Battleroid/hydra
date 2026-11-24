@@ -16,19 +16,30 @@ type crumb struct {
 type entryRow struct {
 	Entry
 	Kind     string // folder | image | file (the kit's data-kind)
+	Preview  string // folder | image | video | file: what the preview pane can show
 	Href     string // folders open the browser, files open the raw stream
 	Download string
 	Playable bool
 }
 
+// treeNode is one folder in the tree pane. Branches are loaded when opened
+// (GET /library/tree), so a library of thousands of folders costs one
+// listing per level the person actually opens.
+type treeNode struct {
+	Name, Path string
+	Open       bool // children are included and shown
+	Selected   bool
+	Children   []treeNode
+}
+
 type libraryData struct {
-	Path     string
-	Crumbs   []crumb
-	Parent   string
-	Rows     []entryRow
-	Dirs     int
-	Files    int
-	UsedText string
+	Path   string
+	Crumbs []crumb
+	Parent string
+	Rows   []entryRow
+	Dirs   int
+	Files  int
+	Tree   *treeNode // the full page only
 }
 
 // imageExt are the extensions the browser may show inline.
@@ -49,15 +60,14 @@ func libraryHref(rel string) string {
 	return "/library?" + qs("path", rel)
 }
 
-func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request) {
-	rel := cleanRel(r.URL.Query().Get("path"))
+// loadFolder lists rel into the data the pane renders.
+func (s *Server) loadFolder(rel string) (libraryData, error) {
 	entries, err := s.d.Library.List(rel)
 	if err != nil {
-		s.pageErr(w, r, err)
-		return
+		return libraryData{}, err
 	}
 	d := libraryData{Path: rel, Parent: parentRel(rel)}
-	d.Crumbs = []crumb{{Label: "library", Href: "/library"}}
+	d.Crumbs = []crumb{{Label: "library", Href: libraryHref("")}}
 	if rel != "" {
 		acc := ""
 		for _, seg := range strings.Split(rel, "/") {
@@ -84,25 +94,188 @@ func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request) {
 		ext := strings.ToLower(path.Ext(e.Name))
 		switch {
 		case e.Dir:
-			row.Kind, row.Href = "folder", libraryHref(epath)
+			row.Kind, row.Preview, row.Href = "folder", "folder", libraryHref(epath)
 			d.Dirs++
 		default:
-			row.Kind = "file"
+			row.Kind, row.Preview = "file", "file"
 			if _, ok := imageExt[ext]; ok {
-				row.Kind = "image"
+				row.Kind, row.Preview = "image", "image"
+			}
+			row.Playable = inlineTypes[ext] != ""
+			if row.Playable {
+				row.Preview = "video" // the kit's player plays audio in the same element
 			}
 			row.Href = "/library/raw/" + pathEscape(epath)
 			row.Download = row.Href + "?dl=1"
-			row.Playable = inlineTypes[ext] != ""
 			d.Files++
 		}
 		d.Rows = append(d.Rows, row)
 	}
+	return d, nil
+}
+
+// folderTree is the tree pane for a page load: the root, the folders on the
+// way to rel opened, and rel's own subfolders (already listed in d).
+func (s *Server) folderTree(rel string, d libraryData) *treeNode {
+	root := &treeNode{Name: "library", Open: true, Selected: rel == ""}
+	own := func() (out []treeNode) {
+		for _, r := range d.Rows {
+			if r.Dir {
+				out = append(out, treeNode{Name: r.Name, Path: r.Path})
+			}
+		}
+		return out
+	}
+	if rel == "" {
+		root.Children = own()
+		return root
+	}
+	var level func(dir string) []treeNode
+	level = func(dir string) []treeNode {
+		listed, err := s.d.Library.List(dir)
+		if err != nil {
+			return nil
+		}
+		var out []treeNode
+		for _, e := range listed {
+			if !e.Dir {
+				continue
+			}
+			p := cleanRel(e.Path)
+			if p == "" {
+				p = path.Join(dir, e.Name)
+			}
+			n := treeNode{Name: e.Name, Path: p, Selected: p == rel}
+			switch {
+			case p == rel:
+				n.Children = own()
+				n.Open = len(n.Children) > 0
+			case strings.HasPrefix(rel, p+"/"):
+				n.Children = level(p)
+				n.Open = true
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	root.Children = level("")
+	return root
+}
+
+func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request) {
+	rel := cleanRel(r.URL.Query().Get("path"))
+	d, err := s.loadFolder(rel)
+	if err != nil {
+		s.pageErr(w, r, err)
+		return
+	}
+	d.Tree = s.folderTree(rel, d)
 	title := "Library"
 	if rel != "" {
 		title = path.Base(rel)
 	}
 	s.rd.Page(w, r, http.StatusOK, "library/index", Page{Title: title, Scripts: []string{"js/library.js"}, Data: d})
+}
+
+// libraryFolder is the pane for one folder: the toolbar, the list and the
+// count. htmx swaps it into the page when a folder opens.
+func (s *Server) libraryFolder(w http.ResponseWriter, r *http.Request) {
+	rel := cleanRel(r.URL.Query().Get("path"))
+	d, err := s.loadFolder(rel)
+	if err != nil {
+		s.pageErr(w, r, err)
+		return
+	}
+	s.rd.Fragment(w, r, http.StatusOK, "library/index", "library.pane", Page{Data: d})
+}
+
+// libraryTree answers the tree pane's lazy load: the folders directly inside
+// path, as tree items.
+func (s *Server) libraryTree(w http.ResponseWriter, r *http.Request) {
+	rel := cleanRel(r.URL.Query().Get("path"))
+	entries, err := s.d.Library.List(rel)
+	if err != nil {
+		s.pageErr(w, r, err)
+		return
+	}
+	var nodes []treeNode
+	for _, e := range entries {
+		if !e.Dir {
+			continue
+		}
+		p := cleanRel(e.Path)
+		if p == "" {
+			p = path.Join(rel, e.Name)
+		}
+		nodes = append(nodes, treeNode{Name: e.Name, Path: p})
+	}
+	slices.SortFunc(nodes, func(a, b treeNode) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	s.rd.Fragment(w, r, http.StatusOK, "library/index", "library.tree.items", Page{Data: nodes})
+}
+
+// maxLibraryPaths bounds one move, delete or tally request.
+const maxLibraryPaths = 200
+
+// libraryTally is the delete confirmation's numbers for the paths in the
+// query: files, folders and bytes the delete would take, and whether a
+// download is still writing in one of them.
+func (s *Server) libraryTally(w http.ResponseWriter, r *http.Request) {
+	paths := r.URL.Query()["path"]
+	if len(paths) == 0 || len(paths) > maxLibraryPaths {
+		writeJSON(w, http.StatusBadRequest, errBody("Name between 1 and 200 paths."))
+		return
+	}
+	var sum Tally
+	for _, p := range paths {
+		p = cleanRel(p)
+		e, err := s.d.Library.Stat(p)
+		if err != nil {
+			s.apiErr(w, r, err)
+			return
+		}
+		t, err := s.d.Library.Tally(p)
+		if err != nil {
+			s.apiErr(w, r, err)
+			return
+		}
+		sum.Files += t.Files
+		sum.Dirs += t.Dirs
+		sum.Bytes += t.Bytes
+		sum.Busy = sum.Busy || t.Busy
+		if e.Dir {
+			sum.Dirs++
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"files": sum.Files, "dirs": sum.Dirs, "bytes": sum.Bytes, "size": HumanBytes(sum.Bytes), "busy": sum.Busy})
+}
+
+// paneAfter answers an htmx move or delete with the folder's new pane and a
+// toast, so the list refreshes without a page load. Anything else gets the
+// usual redirect with a flash message.
+func (s *Server) paneAfter(w http.ResponseWriter, r *http.Request, back, status, title, body string, changed bool) {
+	if r.Header.Get("HX-Request") != "true" {
+		s.flashTo(w, r, libraryHref(back), status, title, body)
+		return
+	}
+	if !changed && status != "ok" { // nothing moved: leave the page and its dialog as they are
+		w.Header().Set("HX-Trigger", toastTrigger(status, title, body))
+		w.Header().Set("HX-Reswap", "none")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	d, err := s.loadFolder(back)
+	for err != nil && back != "" { // the folder itself is gone: go up
+		back = parentRel(back)
+		d, err = s.loadFolder(back)
+	}
+	if err != nil {
+		s.pageErr(w, r, err)
+		return
+	}
+	w.Header().Set("HX-Trigger", toastTrigger(status, title, body))
+	w.Header().Set("HX-Push-Url", libraryHref(back))
+	s.rd.Fragment(w, r, http.StatusOK, "library/index", "library.pane", Page{Data: d})
 }
 
 func (s *Server) libraryMove(w http.ResponseWriter, r *http.Request) {
@@ -111,9 +284,12 @@ func (s *Server) libraryMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, to := cleanRel(r.PostFormValue("from")), cleanRel(r.PostFormValue("to"))
-	back := libraryHref(parentRel(from))
+	back := parentRel(from)
+	if r.PostForm.Has("back") {
+		back = cleanRel(r.PostFormValue("back"))
+	}
 	if from == "" || to == "" {
-		s.flashTo(w, r, back, "down", "Could not move", "Both the old and the new path are needed.")
+		s.paneAfter(w, r, back, "down", "Could not move", "Both the old and the new path are needed.", false)
 		return
 	}
 	if err := s.d.Library.Move(from, to); err != nil {
@@ -121,10 +297,13 @@ func (s *Server) libraryMove(w http.ResponseWriter, r *http.Request) {
 		if code == http.StatusInternalServerError {
 			s.log.Error("library move", "err", err)
 		}
-		s.flashTo(w, r, back, "down", "Could not move "+path.Base(from), msg)
+		s.paneAfter(w, r, back, "down", "Could not move "+path.Base(from), msg, false)
 		return
 	}
-	s.flashTo(w, r, libraryHref(parentRel(to)), "ok", "Moved "+path.Base(from), "to "+to)
+	if !r.PostForm.Has("back") {
+		back = parentRel(to)
+	}
+	s.paneAfter(w, r, back, "ok", "Moved "+path.Base(from), "to "+to, true)
 }
 
 func (s *Server) libraryDelete(w http.ResponseWriter, r *http.Request) {
@@ -133,24 +312,37 @@ func (s *Server) libraryDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paths := r.PostForm["path"]
-	back := libraryHref(cleanRel(r.PostFormValue("back")))
-	if len(paths) == 0 || len(paths) > 200 {
-		s.flashTo(w, r, back, "warn", "Nothing selected", "")
+	back := cleanRel(r.PostFormValue("back"))
+	// recursive is the person's confirmed choice to take folders with everything in them.
+	all := r.PostFormValue("recursive") == "1"
+	if len(paths) == 0 || len(paths) > maxLibraryPaths {
+		s.paneAfter(w, r, back, "warn", "Nothing selected", "", false)
 		return
 	}
 	done := 0
 	for _, p := range paths {
-		if err := s.d.Library.Remove(cleanRel(p)); err != nil {
+		p = cleanRel(p)
+		var err error
+		if all {
+			err = s.d.Library.RemoveAll(p)
+		} else {
+			err = s.d.Library.Remove(p)
+		}
+		if err != nil {
 			code, msg := statusFor(err)
 			if code == http.StatusInternalServerError {
 				s.log.Error("library remove", "err", err)
 			}
-			s.flashTo(w, r, back, "down", fmt.Sprintf("Deleted %d, then failed on %s", done, path.Base(p)), msg)
+			title := "Could not delete " + path.Base(p)
+			if done > 0 {
+				title = fmt.Sprintf("Deleted %d, then failed on %s", done, path.Base(p))
+			}
+			s.paneAfter(w, r, back, "down", title, msg, done > 0)
 			return
 		}
 		done++
 	}
-	s.flashTo(w, r, back, "ok", fmt.Sprintf("Deleted %d %s", done, plural(done, "item", "items")), "")
+	s.paneAfter(w, r, back, "ok", fmt.Sprintf("Deleted %d %s", done, plural(done, "item", "items")), "", true)
 }
 
 // serveRaw streams a library file with Range support. The path is handed to

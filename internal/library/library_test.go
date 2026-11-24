@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
 	"github.com/Battleroid/hls-hydra/internal/web"
@@ -346,5 +347,177 @@ func TestRootIsSymlinkResolved(t *testing.T) {
 func TestSentinelsWrapInvalid(t *testing.T) {
 	if !errors.Is(ErrExists, core.ErrInvalid) || !errors.Is(ErrNotEmpty, core.ErrInvalid) {
 		t.Fatal("sentinels must wrap core.ErrInvalid")
+	}
+}
+
+func TestRemoveAllAndTally(t *testing.T) {
+	f, root := newLib(t)
+	put(t, filepath.Join(root, "show", "a.mp4"), "aaaa")
+	put(t, filepath.Join(root, "show", "s1", "b.mp4"), "bb")
+	put(t, filepath.Join(root, "show", "s1", ".note"), "n")
+	if err := os.MkdirAll(filepath.Join(root, "show", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(root, "keep.mp4"), "k")
+
+	tl, err := f.Tally("show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (web.Tally{Files: 3, Dirs: 2, Bytes: 7}); tl != want {
+		t.Fatalf("tally = %+v, want %+v", tl, want)
+	}
+	if tl, err := f.Tally("keep.mp4"); err != nil || tl.Files != 1 || tl.Bytes != 1 {
+		t.Fatalf("file tally = %+v %v", tl, err)
+	}
+	if _, err := f.Tally(""); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("root tally: %v", err)
+	}
+	if _, err := f.Tally("nope"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("missing tally: %v", err)
+	}
+
+	for _, bad := range []string{"", ".", "/", "../x", "a/../../x"} {
+		if err := f.RemoveAll(bad); !errors.Is(err, core.ErrInvalid) {
+			t.Errorf("RemoveAll(%q) = %v, want ErrInvalid", bad, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "keep.mp4")); err != nil {
+		t.Fatal("the library was touched by a refused delete")
+	}
+	if err := f.RemoveAll("show"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "show")); !os.IsNotExist(err) {
+		t.Fatalf("show still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "keep.mp4")); err != nil {
+		t.Fatal("a sibling went with it")
+	}
+	if err := f.RemoveAll("show"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("gone: %v", err)
+	}
+	// A plain file works too.
+	if err := f.RemoveAll("keep.mp4"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveAllNeverFollowsLinks(t *testing.T) {
+	f, root := newLib(t)
+	outside := t.TempDir()
+	put(t, filepath.Join(outside, "secret.txt"), "secret")
+	put(t, filepath.Join(outside, "deep", "more.txt"), "more")
+	put(t, filepath.Join(root, "real", "x.txt"), "x")
+
+	// A link inside a folder that points out: the folder goes, the target stays.
+	put(t, filepath.Join(root, "box", "f.txt"), "f")
+	symlinkOrSkip(t, outside, filepath.Join(root, "box", "out"))
+	symlinkOrSkip(t, filepath.Join(root, "real"), filepath.Join(root, "box", "in"))
+	tl, err := f.Tally("box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl.Files != 3 || tl.Dirs != 0 {
+		t.Fatalf("links must count as files, not folders: %+v", tl)
+	}
+	if err := f.RemoveAll("box"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(outside, "secret.txt"), filepath.Join(outside, "deep", "more.txt"), filepath.Join(root, "real", "x.txt"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a link's target was deleted: %v", err)
+		}
+	}
+
+	// A link to a folder as the operand: only the link goes.
+	symlinkOrSkip(t, outside, filepath.Join(root, "escdir"))
+	if err := f.RemoveAll("escdir"); err != nil {
+		t.Fatalf("removing the link itself: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "escdir")); !os.IsNotExist(err) {
+		t.Fatal("link still there")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "deep", "more.txt")); err != nil {
+		t.Fatal("link target contents were deleted")
+	}
+
+	// Going through a link that leaves the root is refused.
+	symlinkOrSkip(t, outside, filepath.Join(root, "esc2"))
+	for _, p := range []string{"esc2/deep", "esc2/secret.txt"} {
+		if err := f.RemoveAll(p); !errors.Is(err, core.ErrInvalid) {
+			t.Errorf("RemoveAll(%q) through an escaping link = %v", p, err)
+		}
+		if _, err := f.Tally(p); !errors.Is(err, core.ErrInvalid) {
+			t.Errorf("Tally(%q) through an escaping link = %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "deep", "more.txt")); err != nil {
+		t.Fatal("outside tree was touched")
+	}
+}
+
+func TestRemoveAllRefusesBusyFolders(t *testing.T) {
+	f, root := newLib(t)
+	put(t, filepath.Join(root, "shows", "s1", "done.mp4"), "d")
+	put(t, filepath.Join(root, "shows", "s1", ".hydra-job1", "part.ts"), "p")
+
+	tl, err := f.Tally("shows")
+	if err != nil || !tl.Busy {
+		t.Fatalf("tally = %+v %v, want Busy", tl, err)
+	}
+	for _, p := range []string{"shows", "shows/s1"} {
+		err := f.RemoveAll(p)
+		if !errors.Is(err, core.ErrInvalid) || !errors.Is(err, ErrBusy) {
+			t.Fatalf("RemoveAll(%q) = %v, want ErrBusy", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "shows", "s1", "done.mp4")); err != nil {
+		t.Fatal("a refused delete removed files")
+	}
+	// A sibling folder with no work folder is fine, and once the work folder
+	// is gone so is the refusal.
+	put(t, filepath.Join(root, "shows", "s2", "x.mp4"), "x")
+	if err := f.RemoveAll("shows/s2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "shows", "s1", ".hydra-job1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveAll("shows"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveAllTakesAbandonedWorkFolders(t *testing.T) {
+	f, root := newLib(t)
+	put(t, filepath.Join(root, "shows", "done.mp4"), "d")
+	work := filepath.Join(root, "shows", ".hydra-old")
+	put(t, filepath.Join(work, "part.ts"), "p")
+	old := time.Now().Add(-48 * time.Hour)
+	for _, p := range []string{filepath.Join(work, "part.ts"), work} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tl, err := f.Tally("shows")
+	if err != nil || tl.Busy {
+		t.Fatalf("a work folder untouched for two days is abandoned, not busy: %+v %v", tl, err)
+	}
+	// One fresh write in it makes it a download in progress again.
+	put(t, filepath.Join(work, "part2.ts"), "q")
+	if err := f.RemoveAll("shows"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("recent write: %v", err)
+	}
+	if err := os.Remove(filepath.Join(work, "part2.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(work, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveAll("shows"); err != nil {
+		t.Fatalf("abandoned work folder blocked the delete: %v", err)
 	}
 }

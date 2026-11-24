@@ -86,6 +86,15 @@ type Entry struct {
 	ModTime time.Time `json:"modTime"`
 }
 
+// Tally is the size of a file or folder tree: what deleting it takes.
+type Tally struct {
+	Files int   `json:"files"`
+	Dirs  int   `json:"dirs"` // folders below the one asked about
+	Bytes int64 `json:"bytes"`
+	// Busy is set when the tree holds a download's work folder: RemoveAll refuses it.
+	Busy bool `json:"busy,omitempty"`
+}
+
 // Library is the mounted download root. Every path is relative and
 // sandboxed; escaping the root is an error.
 type Library interface {
@@ -95,7 +104,14 @@ type Library interface {
 	// Move renames a file or directory inside the root, creating parent
 	// directories. It refuses to overwrite.
 	Move(from, to string) error
+	// Remove deletes a file, a symlink (never its target) or an empty folder.
 	Remove(rel string) error
+	// RemoveAll deletes a folder with everything in it. It never takes the
+	// root, never follows a symlink, and refuses (ErrInvalid, with a message
+	// for the user) a folder holding a download's .hydra-* work folder.
+	RemoveAll(rel string) error
+	// Tally counts what RemoveAll(rel) would delete, for the confirmation.
+	Tally(rel string) (Tally, error)
 	Usage() (used, free int64, err error)
 }
 

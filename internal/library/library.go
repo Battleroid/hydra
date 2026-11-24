@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
 	"github.com/Battleroid/hls-hydra/internal/web"
@@ -289,4 +290,102 @@ func (f *FS) Remove(rel string) error {
 		}
 	}
 	return os.Remove(abs)
+}
+
+// ErrBusy is a folder that holds a download in progress.
+var ErrBusy = fmt.Errorf("%w: a download is still writing in that folder; cancel it or wait for it to finish", core.ErrInvalid)
+
+// workStaleAfter is when a .hydra-* work folder with nothing written to it is
+// taken as abandoned by a killed job, not as a download in progress: the same
+// day media/workdir.go waits before it sweeps one.
+const workStaleAfter = 24 * time.Hour
+
+// newestWrite is the latest modification time under dir.
+func newestWrite(dir string) time.Time {
+	var newest time.Time
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.ModTime().After(newest) {
+			newest = fi.ModTime()
+		}
+		return nil
+	})
+	return newest
+}
+
+// Tally counts the files, folders and bytes under rel (a file counts as one
+// file). Symlinks are counted as themselves and never followed, the way
+// RemoveAll treats them. Busy reports a .hydra-* work folder written to within
+// the last day: a download in progress.
+func (f *FS) Tally(rel string) (web.Tally, error) {
+	abs, canon, err := f.resolve(rel, false)
+	if err != nil {
+		return web.Tally{}, err
+	}
+	if canon == "" {
+		return web.Tally{}, invalid("cannot remove the library root")
+	}
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return web.Tally{}, mapErr(err, rel)
+	}
+	var t web.Tally
+	if !fi.IsDir() {
+		t.Files, t.Bytes = 1, fi.Size()
+		return t, nil
+	}
+	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == abs {
+			return nil
+		}
+		if d.IsDir() {
+			if hiddenWork(d.Name()) && time.Since(newestWrite(p)) < workStaleAfter {
+				t.Busy = true
+			}
+			t.Dirs++
+			return nil
+		}
+		t.Files++
+		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+			t.Bytes += fi.Size()
+		}
+		return nil
+	})
+	return t, err
+}
+
+// RemoveAll deletes rel and everything under it. The root is refused, a
+// symlink (to a file or a folder) is removed as a link and its target is left
+// alone, and so is a folder holding a recent .hydra-* work folder, because a
+// download is writing there. An abandoned one (untouched for a day) goes with
+// the rest.
+func (f *FS) RemoveAll(rel string) error {
+	abs, canon, err := f.resolve(rel, false)
+	if err != nil {
+		return err
+	}
+	if canon == "" {
+		return invalid("cannot remove the library root")
+	}
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return mapErr(err, rel)
+	}
+	if !fi.IsDir() { // a file, or a symlink: only the entry goes
+		return os.Remove(abs)
+	}
+	t, err := f.Tally(canon)
+	if err != nil {
+		return err
+	}
+	if t.Busy {
+		return fmt.Errorf("%w (%s)", ErrBusy, canon)
+	}
+	// os.RemoveAll unlinks symlinks it meets instead of descending into them.
+	return os.RemoveAll(abs)
 }
