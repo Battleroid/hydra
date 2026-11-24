@@ -392,7 +392,7 @@ func (j *Jobs) Step(rng *rand.Rand) {
 				j.changedLocked(job)
 				continue
 			}
-			if rng.IntN(70) == 0 {
+			if rng.IntN(400) == 0 {
 				job.Status = core.StatusFailed
 				job.Error = "segment 41 returned 403 three times"
 				p.SpeedBps = 0
@@ -404,7 +404,7 @@ func (j *Jobs) Step(rng *rand.Rand) {
 				j.changedLocked(job)
 				continue
 			}
-			if rng.IntN(5) == 0 {
+			if rng.IntN(2) == 0 {
 				j.logLocked(id, "debug", fmt.Sprintf("segment %d/%d ok", p.SegsDone, p.SegsTotal))
 			}
 			cp := *p

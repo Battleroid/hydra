@@ -44,7 +44,7 @@ func main() {
 		d.PublicURL = "http://" + host
 	}
 	d.Userscript = []byte("// ==UserScript==\n// @name hydra\n// @match *://*/*\n// ==/UserScript==\nconst SERVER = \"{{SERVER_URL}}\";\n")
-	seed(jobs, lib)
+	clip := seed(jobs, lib)
 
 	srv, err := web.NewServer(d)
 	if err != nil {
@@ -55,6 +55,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if !*quiet {
+		go fileFinished(ctx, jobs, lib, clip)
 		go simulate(ctx, jobs)
 	}
 	go func() {
@@ -97,7 +98,24 @@ func simulate(ctx context.Context, jobs *webtest.Jobs) {
 	}
 }
 
-func seed(jobs *webtest.Jobs, lib *webtest.Library) {
+// fileFinished puts a file in the library for every download that finishes, as the router would.
+func fileFinished(ctx context.Context, jobs *webtest.Jobs, lib *webtest.Library, clip []byte) {
+	events, cancel := jobs.Subscribe()
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-events:
+			if ev.Type == "job" && ev.Job != nil && ev.Job.Status == core.StatusDone && ev.Job.DestPath != "" {
+				lib.Put(ev.Job.DestPath, clip, time.Now())
+			}
+		}
+	}
+}
+
+// seed fills the queue and the library and returns the demo clip.
+func seed(jobs *webtest.Jobs, lib *webtest.Library) []byte {
 	now := time.Now()
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	clip := makeClip()
@@ -179,6 +197,7 @@ func seed(jobs *webtest.Jobs, lib *webtest.Library) {
 		o.CreatedAt = ago(time.Duration(26+i*9) * time.Hour)
 		jobs.Add(o)
 	}
+	return clip
 }
 
 // makeClip renders a few seconds of test video with ffmpeg, if there is one.
