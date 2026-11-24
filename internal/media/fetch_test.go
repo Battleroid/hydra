@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,6 +131,56 @@ func TestHTMLSegmentRejected(t *testing.T) {
 // domain, and come back when a bounce (site -> sso -> site) returns to it;
 // net/http drops them for the rest of the chain after the first foreign hop.
 // Bug 3: a stalled segment must not let every later one pile up in memory.
+func TestOrderedWriterWindowIsBounded(t *testing.T) {
+	const n, conc = 40, 2
+	release := make(chan struct{})
+	var started atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started.Add(1)
+		if r.URL.Path == "/s0.ts" {
+			select { // stall the first segment while the rest are fast
+			case <-release:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		_, _ = fmt.Fprintf(w, "[%s]", r.URL.Path)
+	}))
+	defer srv.Close()
+
+	segs := make([]hlsSegment, n)
+	var want strings.Builder
+	for i := range segs {
+		segs[i] = hlsSegment{URL: fmt.Sprintf("%s/s%d.ts", srv.URL, i)}
+		fmt.Fprintf(&want, "[/s%d.ts]", i)
+	}
+	j := testJob(t, Spec{SegmentConcurrency: conc})
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		close(release)
+	}()
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = out.Close() }()
+	if err := downloadSegments(j, testFetcher(t, 0), segs, newKeyCache(), out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out.Name())
+	if string(data) != want.String() {
+		t.Fatalf("output out of order: %.80s", data)
+	}
+	if mp := j.maxPending.Load(); mp > 2*conc {
+		t.Fatalf("buffered %d segments, window is %d", mp, 2*conc)
+	}
+	if j.segsDone.Load() != n {
+		t.Fatalf("segsDone %d", j.segsDone.Load())
+	}
+}
+
+// Run must surface a non-retryable HTTP status as *HTTPError, and leave
+// nothing behind in the output folder.
+
 // Bug 2, direct downloads: a stream that breaks mid-body resumes with a Range
 // request from where it stopped instead of failing the job.
 func TestDirectDownloadResumesAfterCut(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 /* ------------------------------------------------------------------ */
@@ -95,23 +96,37 @@ func segmentConcurrency(n int) int {
 
 // downloadSegments fetches segments concurrently but writes them in playlist
 // order, so the output is a valid stream even though transfers finish jumbled.
+//
+// Memory is bounded: segment i is not started until i < next+window, where
+// next is the first segment not yet written. Without that, one stalled
+// segment lets every later one finish and pile up in memory behind it.
 func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out *os.File) error {
 	conc := segmentConcurrency(j.spec.SegmentConcurrency)
 	if len(segs) < conc {
 		conc = len(segs)
 	}
+	window := 2 * conc
 
 	ctx, cancel := context.WithCancel(j.ctx)
 	defer cancel()
 
 	sem := make(chan struct{}, conc)
-	resCh := make(chan segResult, conc*2)
+	resCh := make(chan segResult, window)
+	var written atomic.Int64           // segments written so far (== next)
+	advanced := make(chan struct{}, 1) // poked whenever written grows
 	var wg sync.WaitGroup
 
 	go func() {
 		defer close(resCh)
 		defer wg.Wait()
 		for i := range segs {
+			for int64(i) >= written.Load()+int64(window) {
+				select {
+				case <-advanced:
+				case <-ctx.Done():
+					return
+				}
+			}
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
@@ -159,7 +174,12 @@ func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out
 			}
 			delete(pending, next)
 			next++
+			written.Store(int64(next))
 			j.segsDone.Add(1)
+			select {
+			case advanced <- struct{}{}:
+			default:
+			}
 		}
 	}
 	if j.canceled() {
