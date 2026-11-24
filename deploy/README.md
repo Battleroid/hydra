@@ -24,7 +24,7 @@ Caddy waits for hydra's health check before starting, so a broken config shows u
 |---|---|
 | `downloads/` (`HYDRA_DOWNLOADS`) | The library, mounted at `/downloads`. Finished files land here, in the folders the rules pick. |
 | `hydra-data` volume | Database and in-progress files, mounted at `/data`. |
-| `config/` | Mounted at `/config`. `rules.yaml` lives here: on first start hydra copies its built-in `rules.example.yaml` into it if the file is missing. Edit it in the web UI or by hand. |
+| `config/` | Mounted at `/config`. `rules.yaml` lives here and decides where downloads land. Without one, hydra uses its built-in rule (`<host>/<yyyy-mm>/<title>.<ext>`); [`rules.example.yaml`](rules.example.yaml) is a commented starting point to copy to `config/rules.yaml`. Edit it in the web UI or by hand; changes are picked up without a restart. |
 | `caddy/Caddyfile` | The proxy. Reload with `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. |
 
 ## Using an existing media folder
