@@ -88,12 +88,19 @@ func (r *rateLimiter) wait(ctx context.Context, n int) error {
 		now := time.Now()
 		r.tokens = math.Min(r.burst, r.tokens+now.Sub(r.last).Seconds()*r.rate)
 		r.last = now
-		if r.tokens >= float64(n) {
-			r.tokens -= float64(n)
+		// A read larger than the bucket is paid for a bucketful at a time,
+		// or it could never fit.
+		need := math.Min(float64(n), r.burst)
+		if r.tokens >= need {
+			r.tokens -= need
+			n -= int(need)
 			r.mu.Unlock()
-			return nil
+			if n <= 0 {
+				return nil
+			}
+			continue
 		}
-		deficit := float64(n) - r.tokens
+		deficit := need - r.tokens
 		delay := time.Duration(deficit / r.rate * float64(time.Second))
 		r.mu.Unlock()
 

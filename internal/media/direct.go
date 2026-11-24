@@ -228,6 +228,11 @@ func runDirect(j *Job) (string, error) {
 	conc := min(max(segmentConcurrency(j.spec.SegmentConcurrency), 1), 16)
 
 	j.setStage(StageDownloading)
+	if j.pieces == nil {
+		// The plain paths rewrite download.part from scratch: a parts record
+		// an earlier pooled attempt left would no longer describe it.
+		_ = os.Remove(filepath.Join(j.tmpDir, partsFile))
+	}
 	switch {
 	case j.pieces != nil && ranges && size > 0:
 		err = downloadSpread(j, j.pieces, rawURL, part, size)
