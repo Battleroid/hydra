@@ -264,21 +264,46 @@ func (l *Library) Move(from, to string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, ok := l.files[from]
-	if !ok {
+	if from == "" || to == "" {
+		return fmt.Errorf("%w: cannot move the library root", core.ErrInvalid)
+	}
+	_, isDir := l.dirs[from]
+	f, isFile := l.files[from]
+	if !isFile && !isDir {
 		return fmt.Errorf("%q: %w", from, core.ErrNotFound)
 	}
-	if _, exists := l.files[to]; exists {
+	_, fileThere := l.files[to]
+	if _, dirThere := l.dirs[to]; fileThere || dirThere {
 		return fmt.Errorf("%w: %s already exists", core.ErrInvalid, to)
 	}
-	delete(l.files, from)
-	l.files[to] = f
+	if isDir && strings.HasPrefix(to, from+"/") {
+		return fmt.Errorf("%w: cannot move %q into itself", core.ErrInvalid, from)
+	}
+	now := time.Now()
+	if isFile {
+		delete(l.files, from)
+		l.files[to] = f
+	} else {
+		for p, f := range l.files {
+			if strings.HasPrefix(p, from+"/") {
+				delete(l.files, p)
+				l.files[to+strings.TrimPrefix(p, from)] = f
+			}
+		}
+		for d, m := range l.dirs {
+			if d == from || strings.HasPrefix(d, from+"/") {
+				delete(l.dirs, d)
+				l.dirs[to+strings.TrimPrefix(d, from)] = m
+			}
+		}
+	}
 	for d := path.Dir(to); d != "." && d != "/"; d = path.Dir(d) {
-		l.dirs[d] = f.mod
+		l.dirs[d] = now
 	}
 	return nil
 }
 
+// Remove deletes a file or an empty folder, like the real one.
 func (l *Library) Remove(rel string) error {
 	rel, err := clean(rel)
 	if err != nil {
@@ -291,15 +316,103 @@ func (l *Library) Remove(rel string) error {
 		return nil
 	}
 	if _, ok := l.dirs[rel]; ok && rel != "" {
-		for p := range l.files {
-			if strings.HasPrefix(p, rel+"/") {
-				delete(l.files, p)
-			}
+		if l.hasChildren(rel) {
+			return fmt.Errorf("%w: directory not empty: %s", core.ErrInvalid, rel)
 		}
 		delete(l.dirs, rel)
 		return nil
 	}
+	if rel == "" {
+		return fmt.Errorf("%w: cannot remove the library root", core.ErrInvalid)
+	}
 	return fmt.Errorf("%q: %w", rel, core.ErrNotFound)
+}
+
+func (l *Library) hasChildren(rel string) bool {
+	for p := range l.files {
+		if strings.HasPrefix(p, rel+"/") {
+			return true
+		}
+	}
+	for d := range l.dirs {
+		if strings.HasPrefix(d, rel+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// RemoveAll deletes a folder and everything in it. A path with a ".hydra-"
+// segment stands for a download in progress and is refused, as the real one does.
+func (l *Library) RemoveAll(rel string) error {
+	rel, err := clean(rel)
+	if err != nil {
+		return err
+	}
+	if rel == "" {
+		return fmt.Errorf("%w: cannot remove the library root", core.ErrInvalid)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.files[rel]; ok {
+		delete(l.files, rel)
+		return nil
+	}
+	if _, ok := l.dirs[rel]; !ok {
+		return fmt.Errorf("%q: %w", rel, core.ErrNotFound)
+	}
+	if l.tally(rel).Busy {
+		return fmt.Errorf("%w: a download is still writing in that folder; cancel it or wait for it to finish (%s)", core.ErrInvalid, rel)
+	}
+	for p := range l.files {
+		if strings.HasPrefix(p, rel+"/") {
+			delete(l.files, p)
+		}
+	}
+	for d := range l.dirs {
+		if d == rel || strings.HasPrefix(d, rel+"/") {
+			delete(l.dirs, d)
+		}
+	}
+	return nil
+}
+
+// Tally counts what RemoveAll would delete.
+func (l *Library) Tally(rel string) (web.Tally, error) {
+	rel, err := clean(rel)
+	if err != nil {
+		return web.Tally{}, err
+	}
+	if rel == "" {
+		return web.Tally{}, fmt.Errorf("%w: cannot remove the library root", core.ErrInvalid)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f, ok := l.files[rel]; ok {
+		return web.Tally{Files: 1, Bytes: int64(len(f.data))}, nil
+	}
+	if _, ok := l.dirs[rel]; !ok {
+		return web.Tally{}, fmt.Errorf("%q: %w", rel, core.ErrNotFound)
+	}
+	return l.tally(rel), nil
+}
+
+func (l *Library) tally(rel string) (t web.Tally) {
+	for p, f := range l.files {
+		if strings.HasPrefix(p, rel+"/") {
+			t.Files++
+			t.Bytes += int64(len(f.data))
+			if strings.Contains(p, "/.hydra-") {
+				t.Busy = true
+			}
+		}
+	}
+	for d := range l.dirs {
+		if strings.HasPrefix(d, rel+"/") {
+			t.Dirs++
+		}
+	}
+	return t
 }
 
 func (l *Library) Usage() (used, free int64, err error) {
