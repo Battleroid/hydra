@@ -46,6 +46,9 @@ func RuleKeys() []RuleRef {
 		{Name: "proxy", Usage: "proxy: socks5://vpn:1080", Summary: "Optional. An outbound proxy for everything the job fetches: a socks5, socks5h, http or https URL."},
 		{Name: "quality", Usage: "quality: { maxHeight: 1080, highFps: false }", Summary: "Optional. Never pick a variant taller than maxHeight (0 means no limit); highFps lets variants above 31 frames per second win."},
 		{Name: "overwrite", Usage: "overwrite: skip", Summary: "Optional. What to do when the destination exists: rename (add a number), overwrite, or skip. Without it the file's defaults.overwrite applies."},
+		// POOL KEY: the proxy pool work documents its key here, as one more entry:
+		//   {Name: "pool", Usage: "pool: spread", Summary: "off, single or spread: ..."},
+		// TestRuleKeysMatchRouter fails until the router's new key is listed.
 	}
 }
 

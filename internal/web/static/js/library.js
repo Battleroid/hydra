@@ -129,13 +129,15 @@ if (page) {
     document.title = `${p ? p.split("/").pop() : "Library"} · ${document.title.split(" · ").pop()}`;
   }
 
-  // swap puts a pane the server rendered in place and binds it.
-  function swap(html) {
+  // swap puts a pane the server rendered in place and binds it. After a move or a delete the
+  // server may have gone up a folder (the one shown was removed): its HX-Push-Url says where.
+  function swap(html, res) {
     pane.innerHTML = html;
     init(pane);
     bindPane();
     onSelect([]);
     reveal(here());
+    if (res && pageHref(here()) !== location.pathname + location.search) history.replaceState({ lib: here() }, "", pageHref(here()));
   }
 
   function openRow(row) {
@@ -151,9 +153,19 @@ if (page) {
 
   // ---- the file pane (rebound after every swap) ----
 
+  // The list or grid choice is kept per browser.
+  const VIEW = "hydra.library.view";
+
   function bindPane() {
     const f = files();
     if (!f) return;
+    const radios = [...f.querySelectorAll("[data-files-view] input")];
+    let view = "list";
+    try { view = localStorage.getItem(VIEW) === "grid" ? "grid" : "list"; } catch { /* no storage */ }
+    radios.find((r) => r.value === view)?.click();
+    radios.forEach((r) => r.addEventListener("change", () => {
+      try { localStorage.setItem(VIEW, r.value); } catch { /* no storage */ }
+    }));
     f.addEventListener("select", (e) => onSelect(e.detail ?? []));
     f.addEventListener("open", (e) => openRow(e.detail));
     // A right-click picks the row under the pointer, as in a file manager.
@@ -212,6 +224,7 @@ if (page) {
   }
 
   moveForm.addEventListener("submit", async (e) => {
+    if (e.submitter?.formMethod === "dialog") return; // Cancel and the close button end the dialog, nothing more
     e.preventDefault();
     const body = new URLSearchParams({
       from: moveForm.querySelector("[data-move-from]").value,
@@ -224,7 +237,7 @@ if (page) {
     submit.disabled = false;
     if (!res) return; // the toast says why; the dialog stays for another try
     dialog.close();
-    swap(await res.text());
+    swap(await res.text(), res);
     reloadBranch(parentOf(body.get("to")));
     reloadBranch(here());
   });
@@ -269,7 +282,7 @@ if (page) {
     rows.forEach((r) => body.append("path", r.dataset.path));
     const res = await post("/library/delete", { body });
     if (!res) return;
-    swap(await res.text());
+    swap(await res.text(), res);
     reloadBranch(here());
   }
 

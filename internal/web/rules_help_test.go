@@ -83,9 +83,6 @@ func TestRuleFuncsMatchRouterFuncMap(t *testing.T) {
 func TestRuleKeysMatchRouter(t *testing.T) {
 	src := readFile(t, "../router/rules.go")
 	calls := regexp.MustCompile(`checkKeys\(n, ([^)]*)\)`).FindAllStringSubmatch(src, -1)
-	if len(calls) != 2 {
-		t.Fatalf("expected checkKeys for the match block and for a rule, found %d calls", len(calls))
-	}
 	list := func(s string) []string {
 		var out []string
 		for _, q := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(s, -1) {
@@ -94,11 +91,23 @@ func TestRuleKeysMatchRouter(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got, want := refNames(web.RuleMatchKeys(), ""), list(calls[0][1]); !slices.Equal(got, want) {
+	var matchKeys, ruleKeys []string // the call that lists "host" is the match block's; the one with "name" is a rule's
+	for _, c := range calls {
+		switch l := list(c[1]); {
+		case slices.Contains(l, "host"):
+			matchKeys = l
+		case slices.Contains(l, "name"):
+			ruleKeys = l
+		}
+	}
+	if matchKeys == nil || ruleKeys == nil {
+		t.Fatalf("could not find the checkKeys calls for the match block and for a rule in rules.go: %v", calls)
+	}
+	if got, want := refNames(web.RuleMatchKeys(), ""), matchKeys; !slices.Equal(got, want) {
 		t.Errorf("match keys documented %v, the router accepts %v", got, want)
 	}
-	if got, want := refNames(web.RuleKeys(), ""), list(calls[1][1]); !slices.Equal(got, want) {
-		t.Errorf("rule keys documented %v, the router accepts %v (a new key goes in RuleKeys, or in the rules.ref.pool slot with a test update)", got, want)
+	if got, want := refNames(web.RuleKeys(), ""), ruleKeys; !slices.Equal(got, want) {
+		t.Errorf("rule keys documented %v, the router accepts %v (add the new key to RuleKeys in rules_help.go, at the POOL KEY comment)", got, want)
 	}
 }
 

@@ -6,7 +6,7 @@ events (editor and test fields alike) post it to /rules/preview with htmx;
 "rules.preview" is the answer.
 
 The reference lists come from the router (rules_help.go, kept in step by its
-tests). The pool key is documented in "rules.ref.pool" below.
+tests). The pool key is documented in RuleKeys (see the POOL KEY comment).
 */}}
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-rules>
@@ -66,7 +66,7 @@ tests). The pool key is documented in "rules.ref.pool" below.
     <summary>Reference: match keys, variables and functions</summary>
     <div class="pb-details__body app-stack">
       {{template "rules.ref.table" (dict "title" "Match keys (inside match)" "rows" $d.MatchKeys "usage" true)}}
-      {{template "rules.ref.table" (dict "title" "Rule keys" "rows" $d.RuleKeys "usage" true "after" "pool")}}
+      {{template "rules.ref.table" (dict "title" "Rule keys" "rows" $d.RuleKeys "usage" true)}}
       {{template "rules.ref.table" (dict "title" "File keys" "rows" $d.FileKeys "usage" true)}}
       {{template "rules.ref.table" (dict "title" "Variables in dest" "rows" $d.Vars)}}
       {{template "rules.ref.table" (dict "title" "Functions in dest (values pipe in last)" "rows" $d.Funcs "usage" true)}}
@@ -76,26 +76,14 @@ tests). The pool key is documented in "rules.ref.pool" below.
 </section>
 {{end}}
 
-{{/*
-One reference table. Keys: title, rows (RuleRef), usage (show the Usage
-column), after (a slot to render below the rows: "pool").
-*/}}
+{{/* One reference table. Keys: title, rows (RuleRef), usage (show the Usage column). */}}
 {{define "rules.ref.table"}}<div class="app-stack">
   <h3 class="app-ref__title">{{.title}}</h3>
   <div class="pb-tablescroll"><table class="pb-table">
     <thead><tr><th>{{if .usage}}Write{{else}}Name{{end}}</th><th>What it does</th></tr></thead>
-    <tbody>{{range .rows}}<tr><td class="app-nowrap"><span class="pb-mono">{{if $.usage}}{{.Usage}}{{else}}{{.Name}}{{end}}</span></td><td>{{.Summary}}{{with .Example}} <span class="pb-mono app-sub">{{.}}</span>{{end}}</td></tr>{{end}}
-    {{if eq (print .after) "pool"}}{{template "rules.ref.pool"}}{{end}}</tbody>
+    <tbody>{{range .rows}}<tr><td class="app-url"><span class="pb-mono">{{if $.usage}}{{.Usage}}{{else}}{{.Name}}{{end}}</span></td><td>{{.Summary}}{{with .Example}} <span class="pb-mono app-sub">{{.}}</span>{{end}}</td></tr>{{end}}</tbody>
   </table></div>
 </div>{{end}}
-
-{{/*
-POOL KEY: the proxy pool work documents `pool: off | single | spread` here, as
-one more table row for the "Rule keys" table:
-  <tr><td class="app-nowrap"><span class="pb-mono">pool: spread</span></td><td>…</td></tr>
-Until then this renders nothing.
-*/}}
-{{define "rules.ref.pool"}}{{end}}
 
 {{define "rules.preview"}}{{$p := .Preview}}
 {{if .Empty}}{{template "pb.notice" (dict "status" "warn" "title" "The editor is empty" "body" "With no rules nothing matches. Save only if that is what you want.")}}

@@ -8,8 +8,10 @@ for the selected file, over Library.List.
   library.tree.items  the folders inside one folder: GET /library/tree, loaded when a branch opens
 
 js/library.js drives selection, the toolbar, the context menu, rename or move,
-delete (with a count from /library/tally) and the preview. Without script the
-names are links: folders open the page, files open the raw stream.
+delete (with a count from /library/tally) and the preview. Rows carry what the script needs
+in data-* attributes; the breadcrumb links and the Up link are plain hrefs that script
+intercepts, so a middle-click still opens the folder in a new tab.
+
 */}}
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-library>
@@ -77,7 +79,7 @@ names are links: folders open the page, files open the raw stream.
   <div class="pb-files__body app-files__body">
     <div class="pb-files__head" role="presentation"><span></span><button type="button" data-sort="name" data-sort-dir="ascending">Name</button><button type="button" data-sort="size">Size</button><button type="button" data-sort="date">Modified</button></div>
     <div class="pb-files__list" aria-label="Files in {{or .Path "the library"}}" data-contextmenu="lib-menu" tabindex="-1">
-      {{range .Rows}}<div class="pb-files__row" data-kind="{{.Kind}}" data-pkind="{{.Preview}}" data-size="{{.Size}}" data-date="{{datetime .ModTime}}" data-path="{{.Path}}" data-name="{{.Name}}" data-dir="{{.Dir}}" data-href="{{.Href}}"{{with .Folder}} data-folder="{{.}}"{{end}}{{with .Download}} data-download="{{.}}"{{end}}><span class="pb-files__icon">{{if .Dir}}{{template "pb.icon" "folder"}}{{else if eq .Preview "image"}}<img src="{{.Href}}" alt="" loading="lazy" decoding="async">{{else if .Playable}}{{template "pb.icon" "play"}}{{else}}{{template "pb.icon" "file"}}{{end}}</span><span class="pb-files__name">{{.Name}}</span><span class="pb-files__size">{{if .Dir}}—{{else}}{{bytes .Size}}{{end}}</span><span class="pb-files__date">{{datetime .ModTime}}</span></div>
+      {{range .Rows}}<div class="pb-files__row" data-kind="{{.Kind}}" data-pkind="{{.Preview}}" data-size="{{.Size}}" data-date="{{datetime .ModTime}}" data-path="{{.Path}}" data-name="{{.Name}}" data-dir="{{.Dir}}" data-href="{{.Href}}"{{with .Download}} data-download="{{.}}"{{end}}><span class="pb-files__icon">{{if .Dir}}{{template "pb.icon" "folder"}}{{else if eq .Preview "image"}}<img src="{{.Href}}" alt="" loading="lazy" decoding="async">{{else if .Playable}}{{template "pb.icon" "play"}}{{else}}{{template "pb.icon" "file"}}{{end}}</span><span class="pb-files__name">{{.Name}}</span><span class="pb-files__size">{{if .Dir}}—{{else}}{{bytes .Size}}{{end}}</span><span class="pb-files__date">{{datetime .ModTime}}</span></div>
       {{end}}
     </div>
     {{if and (not .Rows) (not .Path)}}{{template "page.empty" (dict "icon" "folder" "title" "The library is empty" "body" "Finished downloads are filed here by the rules." "compact" true)}}

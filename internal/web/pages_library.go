@@ -18,7 +18,6 @@ type entryRow struct {
 	Kind     string // folder | image | file (the kit's data-kind)
 	Preview  string // folder | image | video | file: what the preview pane can show
 	Href     string // folders open the browser, files open the raw stream
-	Folder   string // for a folder, the pane fragment that lists it
 	Download string
 	Playable bool
 }
@@ -61,13 +60,6 @@ func libraryHref(rel string) string {
 	return "/library?" + qs("path", rel)
 }
 
-func folderHref(rel string) string {
-	if rel == "" {
-		return "/library/folder"
-	}
-	return "/library/folder?" + qs("path", rel)
-}
-
 // loadFolder lists rel into the data the pane renders.
 func (s *Server) loadFolder(rel string) (libraryData, error) {
 	entries, err := s.d.Library.List(rel)
@@ -102,7 +94,7 @@ func (s *Server) loadFolder(rel string) (libraryData, error) {
 		ext := strings.ToLower(path.Ext(e.Name))
 		switch {
 		case e.Dir:
-			row.Kind, row.Preview, row.Href, row.Folder = "folder", "folder", libraryHref(epath), folderHref(epath)
+			row.Kind, row.Preview, row.Href = "folder", "folder", libraryHref(epath)
 			d.Dirs++
 		default:
 			row.Kind, row.Preview = "file", "file"

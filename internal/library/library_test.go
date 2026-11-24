@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/Battleroid/hls-hydra/internal/core"
 	"github.com/Battleroid/hls-hydra/internal/web"
@@ -487,5 +488,36 @@ func TestRemoveAllRefusesBusyFolders(t *testing.T) {
 	}
 	if err := f.RemoveAll("shows"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoveAllTakesAbandonedWorkFolders(t *testing.T) {
+	f, root := newLib(t)
+	put(t, filepath.Join(root, "shows", "done.mp4"), "d")
+	work := filepath.Join(root, "shows", ".hydra-old")
+	put(t, filepath.Join(work, "part.ts"), "p")
+	old := time.Now().Add(-48 * time.Hour)
+	for _, p := range []string{filepath.Join(work, "part.ts"), work} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tl, err := f.Tally("shows")
+	if err != nil || tl.Busy {
+		t.Fatalf("a work folder untouched for two days is abandoned, not busy: %+v %v", tl, err)
+	}
+	// One fresh write in it makes it a download in progress again.
+	put(t, filepath.Join(work, "part2.ts"), "q")
+	if err := f.RemoveAll("shows"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("recent write: %v", err)
+	}
+	if err := os.Remove(filepath.Join(work, "part2.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(work, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveAll("shows"); err != nil {
+		t.Fatalf("abandoned work folder blocked the delete: %v", err)
 	}
 }

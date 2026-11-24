@@ -672,7 +672,7 @@ func TestLibraryPaneTreeAndTally(t *testing.T) {
 	if res.StatusCode != 200 || strings.Contains(body, "<html") {
 		t.Fatalf("folder fragment: %d", res.StatusCode)
 	}
-	mustContain(t, "pane", body, `data-lib-path="Clips/b"`, `data-name="one.mp4"`, `data-pkind="video"`, `data-folder="/library/folder?path=Clips%2Fb%2Fdeep"`, "1 folder · 2 files")
+	mustContain(t, "pane", body, `data-lib-path="Clips/b"`, `data-name="one.mp4"`, `data-pkind="video"`, "1 folder · 2 files")
 
 	// The tree loads one level at a time.
 	_, body = e.get("/library/tree?path=Clips", nil)
