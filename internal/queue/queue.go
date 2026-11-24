@@ -803,7 +803,10 @@ func (s *sink) Log(level, msg string) {
 /* web.Jobs                                                            */
 /* ------------------------------------------------------------------ */
 
-var _ web.Jobs = (*Manager)(nil)
+var (
+	_ web.Jobs      = (*Manager)(nil)
+	_ web.JobPieces = (*Manager)(nil) // the job page's Pieces panel
+)
 
 // Submit validates and enqueues a request.
 func (m *Manager) Submit(ctx context.Context, req core.Request) (*core.Job, error) {

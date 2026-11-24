@@ -119,8 +119,12 @@ func downloadStream(j *Job, f *fetcher, rawURL, dest string, ranges bool, size i
 		}
 	}()
 	w, tk := j.streamTrack(file, size)
+	credited := core.CarrierDirect // chunks are credited as they fill; one piece of unknown size only at the end
+	if size <= 0 {
+		credited = ""
+	}
 	reset := func() error {
-		tk.restart(core.CarrierDirect)
+		tk.restart(credited)
 		if err := file.Truncate(0); err != nil {
 			return err
 		}

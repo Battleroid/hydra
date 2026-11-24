@@ -233,3 +233,65 @@ func TestE2EDirectFallbackSingleResolvesAgainAndResumes(t *testing.T) {
 	}
 	e.assertReleased()
 }
+
+// The real queue's pieces events, replayed as the browser does (fetch the
+// map on a reset or a gap, apply the deltas that fit), end at the final map.
+func TestE2EPieceDeltasRebuildTheFinalMap(t *testing.T) {
+	e := newPoolE2E(t, poolRules, directMode("mix"))
+	media.SetBandwidthLimit(1024) // KiB/s: a few seconds, so the report loop sends deltas between the reset and the end
+	t.Cleanup(func() { media.SetBandwidthLimit(0) })
+	events, stop := e.q.Subscribe()
+	defer stop()
+	type result struct {
+		m              *core.PieceMap
+		applied, fetch int
+	}
+	want := make(chan string, 1)
+	got := make(chan result, 1)
+	go func() {
+		id := <-want
+		var r result
+		for ev := range events {
+			if ev.Type != "pieces" || ev.JobID != id || ev.Pieces == nil {
+				continue
+			}
+			if r.m != nil && core.ApplyPieces(r.m, ev.Pieces) {
+				r.applied++
+			} else if m, err := e.q.Pieces(context.Background(), id); err == nil {
+				r.m = m
+				r.fetch++
+			}
+			if ev.Pieces.Final {
+				got <- r
+				return
+			}
+		}
+	}()
+	j, err := e.q.Submit(context.Background(), core.Request{PageURL: e.site.Page(testsite.PathLux)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want <- j.ID
+	var r result
+	select {
+	case r = <-got:
+	case <-time.After(60 * time.Second):
+		t.Fatal("no final pieces event")
+	}
+	final, err := e.q.Pieces(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.applied == 0 {
+		t.Fatalf("no delta applied (%d fetches): the queue sent only resets", r.fetch)
+	}
+	if r.m.Seq != final.Seq || r.m.Tracks[0].Cells != final.Tracks[0].Cells || !r.m.Final || len(r.m.Carriers) != len(final.Carriers) {
+		t.Fatalf("replayed map differs from the final one:\n%+v\n%+v", r.m, final)
+	}
+	for i := range final.Carriers {
+		if r.m.Carriers[i] != final.Carriers[i] {
+			t.Fatalf("carrier %d: %+v vs %+v", i, r.m.Carriers[i], final.Carriers[i])
+		}
+	}
+	t.Logf("%d deltas applied, %d fetches", r.applied, r.fetch)
+}

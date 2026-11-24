@@ -78,3 +78,40 @@ func TestSegmentTrackMarksAds(t *testing.T) {
 		t.Fatalf("segment time %+v", p)
 	}
 }
+
+type memAt struct{ b []byte }
+
+func (m *memAt) WriteAt(p []byte, off int64) (int, error) {
+	if need := off + int64(len(p)); need > int64(len(m.b)) {
+		m.b = append(m.b, make([]byte, need-int64(len(m.b)))...)
+	}
+	return copy(m.b[off:], p), nil
+}
+
+func TestStreamTrackChunksAndRestart(t *testing.T) {
+	j := NewJob("x", Spec{}, nil)
+	w, tk := j.streamTrack(&memAt{}, 1<<20) // four 256 KiB chunks
+	if _, err := w.WriteAt(make([]byte, 300<<10), 0); err != nil {
+		t.Fatal(err)
+	}
+	s := j.pm.Snapshot()
+	if s.Tracks[0].Cells != "da.." || s.Carriers[0].Bytes != 300<<10 || s.Carriers[0].Pieces != 1 {
+		t.Fatalf("after 300 KiB: %+v", s)
+	}
+	tk.restart(core.CarrierDirect)
+	if s := j.pm.Snapshot(); s.Tracks[0].Cells != "...." || s.Carriers[0].Bytes != 0 || s.Carriers[0].Pieces != 0 {
+		t.Fatalf("after a restart: %+v", s)
+	}
+	// Unknown size: one piece, credited only when it completes, so a restart
+	// takes nothing back.
+	j2 := NewJob("y", Spec{}, nil)
+	w2, tk2 := j2.streamTrack(&memAt{}, 0)
+	_, _ = w2.WriteAt(make([]byte, 1000), 0)
+	tk2.restart("")
+	_, _ = w2.WriteAt(make([]byte, 1500), 0)
+	tk2.kept(0, core.CarrierDirect, 1500)
+	tk2.finish(0, core.CarrierDirect)
+	if s := j2.pm.Snapshot(); s.Tracks[0].Cells != "d" || s.Carriers[0].Bytes != 1500 {
+		t.Fatalf("unknown size: %+v", s)
+	}
+}
