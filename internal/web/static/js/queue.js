@@ -39,17 +39,17 @@ function tokenText(t) {
   return `${t.not ? "-" : ""}${t.key}${t.op}${quote(t.value)}`;
 }
 
-const qf = $("[data-qf]");
-if (qf) {
-  qf.addEventListener("change", (e) => {
-    if (!Array.isArray(e.detail)) return;
-    const hidden = $("[data-qf-value]", form());
-    const q = e.detail.filter((t) => !t.invalid).map(tokenText).join(" ");
-    if (hidden.value === q) return;
-    hidden.value = q;
-    form().requestSubmit();
-  });
-}
+// The kit fires "change" on the box itself and it does not bubble, so listen in
+// the capture phase from the document: that keeps working when htmx replaces the
+// page (Back, with no history cache) and the kit binds a new box.
+document.addEventListener("change", (e) => {
+  if (!(e.target instanceof Element) || !e.target.matches("[data-qf]") || !Array.isArray(e.detail)) return;
+  const hidden = $("[data-qf-value]", form());
+  const q = e.detail.filter((t) => !t.invalid).map(tokenText).join(" ");
+  if (hidden.value === q) return;
+  hidden.value = q;
+  form().requestSubmit();
+}, true);
 on("change", "[data-hidden-toggle]", () => form().requestSubmit());
 
 // ---- selection and bulk actions ----
@@ -156,7 +156,7 @@ async function updateRow(id) {
   if (!row) return scheduleTable();
   if (statusFiltered()) return scheduleTable();
   try {
-    const res = await fetch(`/jobs/${encodeURIComponent(id)}/row${showingHidden() ? "?hidden=1" : ""}`, { credentials: "same-origin" });
+    const res = await fetch(`/jobs/${encodeURIComponent(id)}/row${showingHidden() ? "?hidden=1" : ""}`, { credentials: "same-origin", headers: { "HX-Request": "true" } });
     if (!res.ok) return scheduleTable();
     swapRow(row, await res.text());
   } catch {

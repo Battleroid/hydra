@@ -30,6 +30,7 @@ func main() {
 	addr := flag.String("addr", ":8090", "listen address")
 	password := flag.String("password", "demo", "admin password; empty leaves the UI open")
 	public := flag.String("public-url", "", "external URL (default http://localhost<addr>)")
+	maxAge := flag.Duration("stream-max-age", 0, "end each event stream after this long (default 5m): to watch the browser reconnect")
 	quiet := flag.Bool("static", false, "do not simulate progress: leave the seeded jobs as they are")
 	flag.Parse()
 
@@ -46,7 +47,7 @@ func main() {
 	d.Userscript = []byte("// ==UserScript==\n// @name hydra\n// @match *://*/*\n// ==/UserScript==\nconst SERVER = \"{{SERVER_URL}}\";\n")
 	clip := seed(jobs, lib)
 
-	srv, err := web.NewServer(d)
+	srv, err := web.NewServerWithLimits(d, web.StreamLimits{MaxAge: *maxAge})
 	if err != nil {
 		log.Fatal(err)
 	}

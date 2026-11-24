@@ -20,7 +20,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
         <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" aria-label="Wrap lines" aria-pressed="false" data-log-wrap>{{template "pb.icon" "wrap"}}</button>
       </div>
       <div class="pb-log__body" role="log" aria-label="Job log" tabindex="0">
-        {{range $d.Logs}}<div class="pb-log__line" data-level="{{.Level}}"><span class="pb-log__time">{{.Time}}</span><span class="pb-log__lvl">{{.Level}}</span><span class="pb-log__msg">{{.Msg}}</span></div>
+        {{range $d.Logs}}<div class="pb-log__line" data-level="{{.Level}}" data-at="{{.At}}"><span class="pb-log__time">{{.Time}}</span><span class="pb-log__lvl">{{.Level}}</span><span class="pb-log__msg">{{.Msg}}</span></div>
         {{end}}
       </div>
       <div class="pb-log__foot"><span class="pb-log__live" data-log-live>live</span><span data-log-count></span></div>

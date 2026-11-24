@@ -27,6 +27,7 @@ type attemptView struct {
 }
 
 type logView struct {
+	At    string // RFC 3339, so the page knows how far the log has been read
 	Time  string
 	Level string
 	Msg   string
@@ -131,7 +132,7 @@ func (s *Server) logsFor(r *http.Request, id string) []logView {
 	}
 	out := make([]logView, len(lines))
 	for i, l := range lines {
-		out[i] = logView{Time: l.At.UTC().Format("15:04:05"), Level: logLevel(l.Level), Msg: l.Msg}
+		out[i] = logView{At: l.At.UTC().Format(time.RFC3339Nano), Time: l.At.UTC().Format("15:04:05"), Level: logLevel(l.Level), Msg: l.Msg}
 	}
 	return out
 }

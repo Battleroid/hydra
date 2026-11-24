@@ -5,7 +5,9 @@
 //             or stops being done
 //   log       the line is appended to the LogViewer (el.pbAppend)
 //   removed   the job is gone: back to the queue
-//   resync    reload the page, so no log line is missed
+//   resync    (after a reconnect) the panels are re-fetched and the log lines
+//             that were missed are appended; the page is never reloaded, so a
+//             playing video and the log filter survive
 
 import { pbToast } from "../vendor/patchbay/patchbay.mjs";
 import { init } from "./kit.js";
@@ -49,6 +51,25 @@ document.addEventListener("hydra:partsswap", () => {
   }
 });
 
+// The log: remember the newest line, so a reconnect can append only what it missed.
+const viewer = () => document.querySelector("[data-log]");
+const stamp = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? 0 : t; };
+let lastAt = Math.max(0, ...[...document.querySelectorAll(".pb-log__line[data-at]")].map((l) => stamp(l.dataset.at)));
+const clock = (t) => new Date(t).toISOString().slice(11, 19);
+function appendLog(l) {
+  const t = stamp(l.at);
+  if (t) lastAt = Math.max(lastAt, t);
+  viewer()?.pbAppend?.({ time: t ? clock(t) : undefined, level: l.level, msg: l.msg });
+}
+async function refillLog() {
+  try {
+    const res = await fetch(`/api/v1/jobs/${encodeURIComponent(id)}/logs?limit=500`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!res.ok) return;
+    const { logs } = await res.json();
+    for (const l of logs) if (stamp(l.at) > lastAt) appendLog(l);
+  } catch { /* the next reconnect retries */ }
+}
+
 if (id) {
   connect({
     onProgress(ev) {
@@ -58,11 +79,7 @@ if (id) {
       if (ev.jobId === id) reloadParts();
     },
     onLog(ev) {
-      if (ev.jobId !== id || !ev.log) return;
-      const viewer = document.querySelector("[data-log]");
-      const at = new Date(ev.log.at);
-      const time = Number.isNaN(at.getTime()) ? undefined : at.toISOString().slice(11, 19);
-      viewer?.pbAppend?.({ time, level: ev.log.level, msg: ev.log.msg });
+      if (ev.jobId === id && ev.log) appendLog(ev.log);
     },
     onRemoved(ev) {
       if (ev.jobId !== id) return;
@@ -70,7 +87,8 @@ if (id) {
       setTimeout(() => location.assign("/"), 1500);
     },
     onResync() {
-      location.reload();
+      reloadParts();
+      refillLog();
     },
   });
 }

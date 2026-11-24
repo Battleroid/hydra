@@ -14,38 +14,62 @@ function setLive(state, label) {
   if (text) text.textContent = label;
 }
 
-// connect opens the stream. handlers: { onJob, onProgress, onLog, onRemoved, onResync }.
-// It returns the EventSource.
-export function connect(handlers, url = "/events") {
-  const es = new EventSource(url);
-  let opened = false;
-  const parse = (e) => {
-    try { return JSON.parse(e.data); } catch { return null; }
-  };
-  es.addEventListener("hello", () => {
-    setLive("ok", "live");
-    if (opened) handlers.onResync?.();
-    opened = true;
-  });
-  es.addEventListener("resync", () => handlers.onResync?.());
-  const map = { job: "onJob", progress: "onProgress", log: "onLog", removed: "onRemoved" };
-  for (const [name, fn] of Object.entries(map)) {
-    es.addEventListener(name, (e) => {
-      const ev = parse(e);
-      if (ev) handlers[fn]?.(ev);
-    });
+// signedOut asks the server, cheaply, whether the session has ended. A refused
+// stream does not say why (a 401, a 429 for too many tabs, a 503 while the
+// server restarts all look the same to EventSource), so only a 401 here sends
+// the page to the login.
+async function signedOut() {
+  try {
+    const res = await fetch("/api/v1/jobs?limit=1", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    return res.status === 401;
+  } catch {
+    return false;
   }
-  es.onerror = () => {
-    if (es.readyState === EventSource.CLOSED) {
-      // The server refused the stream (the session ended): go and sign in.
-      setLive("down", "offline");
-      setTimeout(() => location.reload(), 3000);
-    } else {
-      setLive("warn", "reconnecting");
-    }
+}
+
+// connect opens the stream. handlers: { onJob, onProgress, onLog, onRemoved, onResync }.
+// When the browser gives up on the stream (a refusal rather than a dropped
+// connection) it is opened again with a growing delay. Either way, a
+// reconnect ends in onResync.
+export function connect(handlers, url = "/events") {
+  let es;
+  let opened = false;
+  let delay = 2000;
+  const parse = (ev) => {
+    try { return JSON.parse(ev.data); } catch { return null; }
   };
+  const open = () => {
+    es = new EventSource(url);
+    es.addEventListener("hello", () => {
+      setLive("ok", "live");
+      delay = 2000;
+      if (opened) handlers.onResync?.();
+      opened = true;
+    });
+    es.addEventListener("resync", () => handlers.onResync?.());
+    const map = { job: "onJob", progress: "onProgress", log: "onLog", removed: "onRemoved" };
+    for (const [name, fn] of Object.entries(map)) {
+      es.addEventListener(name, (ev) => {
+        const data = parse(ev);
+        if (data) handlers[fn]?.(data);
+      });
+    }
+    es.onerror = async () => {
+      setLive("warn", "reconnecting");
+      if (es.readyState !== EventSource.CLOSED) return; // the browser retries by itself
+      es.close();
+      if (await signedOut()) {
+        setLive("down", "signed out");
+        location.assign("/login?next=" + encodeURIComponent(location.pathname + location.search));
+        return;
+      }
+      setTimeout(open, delay);
+      delay = Math.min(delay * 2, 30000);
+    };
+  };
+  open();
   addEventListener("pagehide", () => es.close());
-  return es;
+  return { close: () => es.close() };
 }
 
 // ---- number formats for in-place progress updates ----
