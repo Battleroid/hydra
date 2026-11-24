@@ -324,6 +324,29 @@ func (m *Manager) schedule() {
 	m.pending = keep
 }
 
+// SetLimits changes the concurrency limits while the queue runs. Raising one
+// starts waiting jobs at once; lowering one never stops a running job, it
+// only holds new ones back until the running count is under the limit.
+// Values below 1 keep the current limit.
+func (m *Manager) SetLimits(total, perHost int) {
+	m.mu.Lock()
+	if total > 0 {
+		m.o.Concurrency = total
+	}
+	if perHost > 0 {
+		m.o.PerHost = perHost
+	}
+	m.mu.Unlock()
+	m.kick()
+}
+
+// Limits returns the live concurrency limits.
+func (m *Manager) Limits() (total, perHost int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.o.Concurrency, m.o.PerHost
+}
+
 func (m *Manager) release(r *run) {
 	m.mu.Lock()
 	delete(m.active, r.id)
@@ -993,6 +1016,7 @@ func (m *Manager) Stats(ctx context.Context) (web.Stats, error) {
 	for _, p := range m.progress {
 		s.SpeedBps += p.SpeedBps
 	}
+	s.Running, s.Slots, s.PerHost = len(m.active), m.o.Concurrency, m.o.PerHost
 	m.mu.Unlock()
 	return s, nil
 }

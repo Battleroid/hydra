@@ -53,6 +53,9 @@ type Stats struct {
 	Queued, Active, Done, Failed int
 	BytesToday                   int64
 	SpeedBps                     float64 // sum over active jobs
+	// Running jobs hold a slot; Slots and PerHost are the live limits
+	// (0: not known).
+	Running, Slots, PerHost int
 }
 
 // RulePreview is the dry-run result for a URL against the rule set.
