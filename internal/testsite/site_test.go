@@ -69,16 +69,26 @@ func TestLuxGate(t *testing.T) {
 	if m.StatusCode != 206 || m.Header.Get("Content-Type") != "video/mp4" || !strings.HasPrefix(m.Header.Get("Content-Range"), "bytes 0-1023/") {
 		t.Fatalf("media: %d %q %q", m.StatusCode, m.Header.Get("Content-Type"), m.Header.Get("Content-Range"))
 	}
+	if n := s.BytesServed(PathMedia); n != 1024 {
+		t.Errorf("BytesServed = %d, want 1024", n)
+	}
 
 	s.Expire()
 	if r := get(t, u, map[string]string{"User-Agent": ua, "Referer": s.Page(PathLux)}); r.StatusCode != 403 {
 		t.Errorf("expired: got %d, want 403", r.StatusCode)
 	}
+	if r := get(t, s.URL()+loc, map[string]string{"User-Agent": ua}); r.StatusCode != 403 {
+		t.Errorf("expired media URL: got %d, want 403", r.StatusCode)
+	}
+	if r := get(t, s.Page(PathMedia), map[string]string{"User-Agent": ua}); r.StatusCode != 200 {
+		t.Errorf("unsigned media URL: got %d, want 200", r.StatusCode)
+	}
+	s.Reset()
 	s.SetTTL(-time.Second)
 	if r := get(t, streamURL(t, s), map[string]string{"User-Agent": ua, "Referer": s.Page(PathLux)}); r.StatusCode != 403 {
 		t.Errorf("negative TTL: got %d, want 403", r.StatusCode)
 	}
-	if s.Hits(PathLux) != 2 || s.BytesServed(PathMedia) != 1024 {
+	if s.Hits(PathLux) != 1 || s.Hits(PathMedia) != 0 {
 		t.Errorf("counters: hits=%d bytes=%d", s.Hits(PathLux), s.BytesServed(PathMedia))
 	}
 }

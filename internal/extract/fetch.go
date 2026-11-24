@@ -2,7 +2,6 @@ package extract
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -118,7 +117,7 @@ func do(ctx context.Context, client *http.Client, rawURL string, h core.Headers,
 		refSite = siteOf(ru.Host)
 	}
 	f := &fetched{}
-	for i := 0; ; i++ {
+	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cur.String(), nil)
 		if err != nil {
 			return nil, err
@@ -169,8 +168,8 @@ func do(ctx context.Context, client *http.Client, rawURL string, h core.Headers,
 			return nil, fmt.Errorf("bad redirect Location %q: %w", loc, err)
 		}
 		f.hops = append(f.hops, hop{URL: next.String(), Status: resp.StatusCode})
-		if i+1 >= maxHops {
-			return nil, errors.New("too many redirects")
+		if len(f.hops) > maxHops {
+			return nil, fmt.Errorf("too many redirects (more than %d)", maxHops)
 		}
 		cur = next
 	}

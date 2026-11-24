@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,13 +48,22 @@ func TestValidateEdgeCases(t *testing.T) {
 		_, _ = w.Write(webm)
 	})
 	mux.HandleFunc("/loop", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/loop", http.StatusFound) })
+	// /hops/N redirects N times (relative Locations) before serving media.
+	mux.HandleFunc("/hops/", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/hops/"))
+		if n > 0 {
+			http.Redirect(w, r, strconv.Itoa(n-1), http.StatusFound)
+			return
+		}
+		serve("video/webm", webm)(w, r)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
 	x := newX(t, Options{})
 	page := srv.URL + "/page.html"
 	var media []core.MediaHint
-	for _, p := range []string{"/plain.m3u8", "/untyped.m3u8", "/notreally.m3u8", "/mislabelled.m3u8", "/v.webm", "/v.ts", "/octet", "/norange.mp4", "/loop"} {
+	for _, p := range []string{"/plain.m3u8", "/untyped.m3u8", "/notreally.m3u8", "/mislabelled.m3u8", "/v.webm", "/v.ts", "/octet", "/norange.mp4", "/loop", "/hops/8", "/hops/9"} {
 		media = append(media, core.MediaHint{URL: srv.URL + p})
 	}
 	r := &run{e: x, page: mustURL(page), client: mustClient(t, x), base: core.Headers{UserAgent: "UA"}, seen: map[string]*cand{}}
@@ -76,6 +86,8 @@ func TestValidateEdgeCases(t *testing.T) {
 		"/octet":            {true, "application/octet-stream webm", "webm"},
 		"/norange.mp4":      {true, "video/webm webm", "webm"},
 		"/loop":             {false, "too many redirects", ""},
+		"/hops/8":           {true, "video/webm webm", "webm"},
+		"/hops/9":           {false, "too many redirects", ""},
 	}
 	for _, c := range cs {
 		p := strings.TrimPrefix(c.URL, srv.URL)

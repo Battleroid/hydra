@@ -97,16 +97,20 @@ func TestExpiredTokenRefresh(t *testing.T) {
 	oldStream := oneCand(t, first, "/cf-stream/").URL
 
 	s.Expire()
-	req, _ := http.NewRequest(http.MethodGet, oldStream, nil)
-	req.Header.Set("Referer", page)
-	req.Header.Set("User-Agent", DefaultUserAgent)
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expired URL answered %d", resp.StatusCode)
+	// Both the page's signed URL and the resolved media URL are dead now,
+	// so a downloader holding the old Resolved must re-resolve.
+	for _, u := range []string{oldStream, first.URL} {
+		req, _ := http.NewRequest(http.MethodGet, u, nil)
+		req.Header.Set("Referer", page)
+		req.Header.Set("User-Agent", DefaultUserAgent)
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expired %s answered %d", u, resp.StatusCode)
+		}
 	}
 
 	second := resolve(t, x, core.Request{PageURL: page, Media: []core.MediaHint{{URL: oldStream}}})
@@ -156,6 +160,16 @@ func TestPageURLIsMedia(t *testing.T) {
 	res := resolve(t, newX(t, Options{}), core.Request{PageURL: s.Page(testsite.PathMedia)})
 	if res.Resolver != StagePage || res.URL != s.Page(testsite.PathMedia) {
 		t.Errorf("got %s %s", res.Resolver, res.URL)
+	}
+	// No extension: the page fetch sees video/mp4, stops reading, and the
+	// page URL becomes the candidate.
+	res = resolve(t, newX(t, Options{}), core.Request{PageURL: s.Page(testsite.PathNoExt)})
+	if res.Resolver != StagePage || res.URL != s.Page(testsite.PathNoExt) || res.Ext != "mp4" {
+		dumpCands(t, res)
+		t.Errorf("no-ext page: got %s %s %s", res.Resolver, res.URL, res.Ext)
+	}
+	if c := oneCand(t, res, testsite.PathNoExt); c.Source != "page:content-type" {
+		t.Errorf("source %s", c.Source)
 	}
 }
 

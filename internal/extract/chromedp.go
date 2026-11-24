@@ -10,6 +10,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/remote"
 )
@@ -71,7 +72,11 @@ func parseCookieHeader(s string) []*http.Cookie {
 func (d *chromedpDriver) Browse(ctx context.Context, nav browserNav, emit func(browserEvent), done func() bool) error {
 	actx, cancelA := remote.NewAllocator(ctx, d.url)
 	defer cancelA()
-	cctx, cancelC := chromedp.NewContext(actx)
+	// A fresh browser context per Browse: cookies and cache from one job
+	// never reach the next, and the proxy applies per job.
+	cctx, cancelC := chromedp.NewContext(actx, chromedp.WithNewBrowserContext(func(p *target.CreateBrowserContextParams) {
+		p.ProxyServer = nav.Proxy
+	}))
 	defer cancelC()
 
 	if err := chromedp.Listen(cctx, func(ev any) {

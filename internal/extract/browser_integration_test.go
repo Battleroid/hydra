@@ -1,8 +1,12 @@
 package extract
 
 import (
+	"encoding/json"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +49,48 @@ func TestBrowserIntegration(t *testing.T) {
 	if !sawUA {
 		t.Error("browser did not use the UA override")
 	}
+
+	// A second job without cookies must not inherit the first one's: each
+	// Browse runs in its own browser context, which is disposed afterwards.
+	s.Reset()
+	resolve(t, x, core.Request{PageURL: s.Page(testsite.PathMSEPage)})
+	for _, r := range s.Requests() {
+		if c := r.Header.Get("Cookie"); c != "" {
+			t.Errorf("%s got cookie %q from an earlier job", r.Path, c)
+		}
+	}
+	if n := openTabs(t, bu, s.URL()); n != 0 {
+		t.Errorf("%d tabs on the test site left open in the browser", n)
+	}
+}
+
+// openTabs counts page targets the browser still has open on prefix.
+func openTabs(t *testing.T, browserURL, prefix string) int {
+	u, err := url.Parse(browserURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// DevTools' HTTP endpoint only answers Host headers that are IPs.
+	ips, err := net.LookupHost(u.Hostname())
+	if err != nil || len(ips) == 0 {
+		t.Fatalf("lookup %s: %v", u.Hostname(), err)
+	}
+	resp, err := http.Get("http://" + net.JoinHostPort(ips[0], u.Port()) + "/json/list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var targets []struct{ Type, URL string }
+	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, tg := range targets {
+		if tg.Type == "page" && strings.HasPrefix(tg.URL, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func firstIPv4(t *testing.T) string {

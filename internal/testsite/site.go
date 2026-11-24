@@ -36,6 +36,9 @@ const (
 	LuxTitle = "Some Title"
 	// PathMedia is the real 640x360 3 s mp4 (about 1.4 MB, Range support).
 	PathMedia = "/media/full.mp4"
+	// PathNoExt serves PathMedia's bytes as video/mp4 from a path without
+	// an extension (a page URL that is itself the media).
+	PathNoExt = "/watch/stream/12345"
 	// PathSmall is a 320x180 3 s mp4 (about 470 KB).
 	PathSmall = "/media/small.mp4"
 	// PathTiny is the first 100 KB of PathMedia: valid magic, too small.
@@ -371,6 +374,15 @@ func (s *Site) routes() http.Handler {
 		http.Redirect(w, r, PathMedia+"?"+r.URL.RawQuery, http.StatusFound)
 	})
 	mux.HandleFunc("GET "+PathMedia, func(w http.ResponseWriter, r *http.Request) {
+		// Like cdn.example.com: the signed URL the gate redirects to
+		// expires with its token.
+		if q := r.URL.Query(); q.Has("md5") && !s.tokenValid(q.Get("md5"), q.Get("expires")) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		s.serveFile(w, r, "full.mp4", "video/mp4")
+	})
+	mux.HandleFunc("GET "+PathNoExt, func(w http.ResponseWriter, r *http.Request) {
 		s.serveFile(w, r, "full.mp4", "video/mp4")
 	})
 	mux.HandleFunc("GET "+PathPreview, func(w http.ResponseWriter, r *http.Request) {

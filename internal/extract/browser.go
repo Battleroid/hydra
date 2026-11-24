@@ -38,6 +38,7 @@ type browserNav struct {
 	Referer   string
 	UserAgent string
 	Cookie    string
+	Proxy     string        // Chrome --proxy-server syntax; "" = direct
 	Wait      time.Duration // overall wait for media after navigation
 }
 
@@ -215,7 +216,7 @@ func (r *run) browserStage(ctx context.Context) []*cand {
 	bctx, cancel := context.WithTimeout(ctx, browserTimeout)
 	defer cancel()
 	col := newBrowserCollector()
-	nav := browserNav{URL: r.page.String(), Referer: r.req.Headers.Referer, UserAgent: r.base.UserAgent, Cookie: r.base.Cookie, Wait: browserWait}
+	nav := browserNav{URL: r.page.String(), Referer: r.req.Headers.Referer, UserAgent: r.base.UserAgent, Cookie: r.base.Cookie, Proxy: r.e.opts.Proxy, Wait: browserWait}
 	if err := r.e.browser.Browse(bctx, nav, col.emit, col.done); err != nil {
 		r.e.logf("warn", "extract: browser: %v", err)
 	}
