@@ -15,13 +15,18 @@ import (
 	"github.com/Battleroid/hls-hydra/internal/core"
 )
 
-func TestRunReturnsHTTPErrorAndCleansUp(t *testing.T) {
+// A retryable failure frees the output name but keeps the work folder with
+// the segments already written, for the next attempt (resume.go).
+func TestRunReturnsHTTPErrorAndKeepsProgress(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/p.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\ns0.ts\n#EXTINF:1,\ns1.ts\n#EXT-X-ENDLIST\n")
 	})
 	mux.HandleFunc("/s0.ts", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("/s1.ts", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "expired", http.StatusForbidden) })
+	mux.HandleFunc("/s1.ts", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond) // s0 is written first
+		http.Error(w, "expired", http.StatusForbidden)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -34,8 +39,13 @@ func TestRunReturnsHTTPErrorAndCleansUp(t *testing.T) {
 	if !errors.As(err, &herr) || herr.Status != http.StatusForbidden || !strings.HasSuffix(herr.URL, "/s1.ts") {
 		t.Fatalf("err = %v, want *HTTPError 403", err)
 	}
-	if left := listDir(t, dir); len(left) != 0 {
+	left := strings.Join(listDir(t, dir), " ")
+	if strings.Contains(left, "x.mp4") || !strings.Contains(left, "video.part.state") {
 		t.Fatalf("left behind: %v", left)
+	}
+	DiscardWorkDir(dir, "j1")
+	if left := listDir(t, dir); len(left) != 0 {
+		t.Fatalf("after discard: %v", left)
 	}
 }
 

@@ -108,3 +108,27 @@ func newestWrite(dir string) time.Time {
 	})
 	return newest
 }
+
+// detachWorkDir keeps a job's work folder on disk for its next attempt but
+// lets the stale sweep have it again (after 24h without writes).
+func detachWorkDir(dir string) {
+	if dir == "" {
+		return
+	}
+	workMu.Lock()
+	delete(activeWork, dir)
+	workMu.Unlock()
+}
+
+// DiscardWorkDir removes the work folder a failed job left beside its output
+// for resuming (outputDir is the folder the output goes in). It is for jobs
+// that will not run again (deleted); a running job's folder is left alone.
+func DiscardWorkDir(outputDir, jobID string) {
+	dir := filepath.Join(outputDir, workPrefix+SanitizeName(jobID))
+	workMu.Lock()
+	owned := activeWork[dir]
+	workMu.Unlock()
+	if !owned {
+		_ = os.RemoveAll(dir)
+	}
+}

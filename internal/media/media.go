@@ -97,6 +97,11 @@ type ProxyChooser interface {
 // canceled or a sibling failed): no verdict on the proxy.
 const PieceCanceled = -1
 
+// PieceTampered is the status of a piece try whose TLS certificate failed to
+// verify through the proxy on a host that verified elsewhere: the proxy
+// intercepts TLS, and the pool bans it.
+const PieceTampered = -2
+
 // Sink receives a running job's progress and log lines. Calls come from the
 // job's own goroutines and stop before Run returns.
 type Sink interface {

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,7 +101,8 @@ func segmentConcurrency(n int) int {
 // Memory is bounded: segment i is not started until i < next+window, where
 // next is the first segment not yet written. Without that, one stalled
 // segment lets every later one finish and pile up in memory behind it.
-func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out *os.File) error {
+// onWrite, when set, is called after each segment is written, with its size.
+func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out *os.File, onWrite func(int)) error {
 	conc := segmentConcurrency(j.spec.SegmentConcurrency)
 	if j.pieces != nil {
 		conc = j.pieces.width() // parallelism follows the proxies leased
@@ -179,6 +181,9 @@ func downloadSegments(j *Job, f *fetcher, segs []hlsSegment, keys *keyCache, out
 			next++
 			written.Store(int64(next))
 			j.segsDone.Add(1)
+			if onWrite != nil {
+				onWrite(len(data))
+			}
 			select {
 			case advanced <- struct{}{}:
 			default:
@@ -305,9 +310,28 @@ func resolveHLSMedia(j *Job, f *fetcher, playlistURL string) (*hlsChoice, error)
 }
 
 // writeRun assembles one run: its init segment, then its media segments.
+// Progress is recorded beside dest every few segments, so a later Run of
+// the same job continues after the last recorded segment (resume.go).
 func writeRun(j *Job, f *fetcher, keys *keyCache, run []hlsSegment, dest string) (err error) {
-	file, err := os.Create(dest)
+	key := runKey(run)
+	st := loadRun(dest, key)
+	var file *os.File
+	if st != nil {
+		file, err = os.OpenFile(dest, os.O_RDWR, 0)
+		if err == nil {
+			err = file.Truncate(st.Offset)
+		}
+		if err == nil {
+			_, err = file.Seek(st.Offset, io.SeekStart)
+		}
+	} else {
+		st = &runState{Key: key}
+		file, err = os.Create(dest)
+	}
 	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
 		return fmt.Errorf("creating %s: %w", filepath.Base(dest), err)
 	}
 	defer func() {
@@ -315,7 +339,24 @@ func writeRun(j *Job, f *fetcher, keys *keyCache, run []hlsSegment, dest string)
 			err = cerr
 		}
 	}()
-	if init := run[0].Init; init != nil {
+	saved := *st
+	record := func() {
+		if *st != saved && file.Sync() == nil && st.save(dest) == nil {
+			saved = *st
+		}
+	}
+	defer func() {
+		if err != nil {
+			record() // what got written stays for the next attempt
+		}
+	}()
+	if st.Done > 0 || st.Offset > 0 {
+		j.segsDone.Add(int64(st.Done))
+		j.addBytes(int(st.Offset))
+		if st.Done > 0 {
+			j.logf("info", "resuming %s: %d of %d segments are already downloaded", filepath.Base(dest), st.Done, len(run))
+		}
+	} else if init := run[0].Init; init != nil {
 		data, err := fetchSegmentVia(j.ctx, f, j.pieces, keys, *init)
 		if err != nil {
 			return fmt.Errorf("initialization segment: %w", err)
@@ -323,8 +364,16 @@ func writeRun(j *Job, f *fetcher, keys *keyCache, run []hlsSegment, dest string)
 		if _, err := file.Write(data); err != nil {
 			return err
 		}
+		st.Offset = int64(len(data))
 	}
-	if err := downloadSegments(j, f, run, keys, file); err != nil {
+	onWrite := func(n int) {
+		st.Done++
+		st.Offset += int64(n)
+		if st.Done%8 == 0 {
+			record()
+		}
+	}
+	if err := downloadSegments(j, f, run[st.Done:], keys, file, onWrite); err != nil {
 		return err
 	}
 	return file.Sync()
