@@ -143,10 +143,11 @@ type run struct {
 	quality core.Quality
 	base    core.Headers // client headers with the UA defaulted
 
-	mu    sync.Mutex
-	cands []*cand
-	seen  map[string]*cand
-	title string
+	mu      sync.Mutex
+	cands   []*cand
+	pageErr string // why the page itself could not be fetched, for the error message
+	seen    map[string]*cand
+	title   string
 }
 
 // Resolve finds the best verified media for req. On ErrNoMedia or ErrDRM the
@@ -303,8 +304,23 @@ func (r *run) result() (*core.Resolved, error) {
 				return res, fmt.Errorf("extract %s: %w", r.page, ErrDRM)
 			}
 		}
+		if r.pageErr != "" {
+			return res, fmt.Errorf("extract %s: %w (%d candidates considered; page fetch failed: %s)", r.page, ErrNoMedia, len(r.cands), r.pageErr)
+		}
 		return res, fmt.Errorf("extract %s: %w (%d candidates considered)", r.page, ErrNoMedia, len(r.cands))
 	}
 	best.fill(res)
 	return res, nil
+}
+
+// notePageErr records why the requested page itself could not be fetched.
+func (r *run) notePageErr(u, msg string) {
+	if u != r.page.String() {
+		return
+	}
+	r.mu.Lock()
+	if r.pageErr == "" {
+		r.pageErr = msg
+	}
+	r.mu.Unlock()
 }

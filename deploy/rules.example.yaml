@@ -60,8 +60,9 @@ rules:
       path: '^/videos/(?P<slug>.+?)---(?P<id>\d+)\.html$'
     dest: 'videos/example/{{ .slug | replace "---" " " | replace "--" " & " | replace "-" " " | title }} [{{ .id }}].{{ .ext }}'
     # Optional per-rule outbound proxy for everything this job fetches
-    # (socks5, socks5h, http, https). Handy for a VPN sidecar.
-    proxy: socks5://vpn:1080
+    # (socks5, socks5h, http, https). Handy for a VPN sidecar. Left commented
+    # out: a proxy that isn't running fails every fetch for this rule.
+    # proxy: socks5://vpn:1080
     # Optional: never pick a variant taller than this.
     quality: { maxHeight: 1080 }
     # Optional: don't re-download what you already have.

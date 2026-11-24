@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime"
 	"net/url"
 	"regexp"
@@ -367,11 +368,13 @@ func (r *run) fetchPage(ctx context.Context, u, referer string) ([]byte, *url.UR
 	f, err := do(ctx, r.client, u, h, siteOf(r.page.Host), map[string]string{"Accept": pageAccept, "Accept-Language": acceptLanguage})
 	if err != nil {
 		r.e.logf("warn", "extract: fetch %s: %v", u, err)
+		r.notePageErr(u, err.Error())
 		return nil, nil, ""
 	}
 	defer f.close()
 	if f.resp.StatusCode < 200 || f.resp.StatusCode > 299 {
 		r.e.logf("warn", "extract: fetch %s: HTTP %d", u, f.resp.StatusCode)
+		r.notePageErr(u, fmt.Sprintf("HTTP %d", f.resp.StatusCode))
 		return nil, nil, ""
 	}
 	ct, _, _ := mime.ParseMediaType(f.resp.Header.Get("Content-Type"))

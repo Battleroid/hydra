@@ -19,7 +19,9 @@ services:
       - hydra-data:/data                           # database and in-progress files
       - ./config:/config                           # rules.yaml
     read_only: true
-    tmpfs: [/tmp]
+    # exec: yt-dlp is a self-extracting binary that loads its bundled libraries
+    # from /tmp; Docker mounts tmpfs noexec by default, which breaks it.
+    tmpfs: ["/tmp:exec,mode=1777,size=512m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

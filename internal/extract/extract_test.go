@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -482,5 +483,17 @@ func TestFallbackOrder(t *testing.T) {
 	res = resolve(t, x, core.Request{PageURL: page})
 	if res.Resolver != StageYtDlp || !ran(dir) {
 		t.Errorf("without a browser hit: resolver %s ran=%v", res.Resolver, ran(dir))
+	}
+}
+
+func TestNoMediaErrorExplainsPageFetchFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusForbidden)
+	}))
+	defer srv.Close()
+	e := New(Options{YtDlpPath: "-"})
+	_, err := e.Resolve(context.Background(), core.Request{PageURL: srv.URL + "/watch/1"})
+	if !errors.Is(err, ErrNoMedia) || !strings.Contains(err.Error(), "page fetch failed: HTTP 403") {
+		t.Fatalf("err = %v", err)
 	}
 }
