@@ -18,6 +18,37 @@ import (
 
 // Bug 1: relative URIs resolve against the URL the playlist was finally
 // served from, not the one requested.
+func TestPlaylistResolvesAgainstRedirectedURL(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/watch/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/edge/tok123/master.m3u8", http.StatusFound)
+	})
+	mux.HandleFunc("/edge/tok123/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nv/index.m3u8\n")
+	})
+	mux.HandleFunc("/edge/tok123/v/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"../k.bin\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1,\ns0.m4s\n#EXT-X-ENDLIST\n")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	j := testJob(t, Spec{})
+	ch, err := resolveHLSMedia(j, testFetcher(t, 0), srv.URL+"/watch/master.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg := ch.pl.Segments[0]
+	if want := srv.URL + "/edge/tok123/v/s0.m4s"; seg.URL != want {
+		t.Errorf("segment = %s, want %s", seg.URL, want)
+	}
+	if want := srv.URL + "/edge/tok123/v/init.mp4"; seg.Init.URL != want {
+		t.Errorf("init = %s, want %s", seg.Init.URL, want)
+	}
+	if want := srv.URL + "/edge/tok123/k.bin"; seg.Key.URI != want {
+		t.Errorf("key = %s, want %s", seg.Key.URI, want)
+	}
+}
+
 // cutOnce serves body, except that the first request for it sends half and
 // then drops the connection.
 // Bug 2: a body that breaks mid-read is retried, and the bytes from the

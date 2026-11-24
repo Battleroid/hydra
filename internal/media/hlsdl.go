@@ -209,11 +209,13 @@ type hlsChoice struct {
 }
 
 func loadHLS(j *Job, f *fetcher, u string) (*hlsPlaylist, error) {
-	text, _, err := f.text(j.ctx, u)
+	text, final, err := f.text(j.ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("loading playlist: %w", err)
 	}
-	return parseHLSPlaylist(text, u)
+	// Relative URIs resolve against where the playlist was served from, not
+	// where it was requested: CDNs redirect manifests to tokenised paths.
+	return parseHLSPlaylist(text, final)
 }
 
 // resolveHLSMedia loads a playlist and, when it is a master, follows the best
@@ -356,7 +358,7 @@ func downloadHLSPlaylist(j *Job, f *fetcher, pl *hlsPlaylist, dest string, drop 
 
 // downloadHLSSubtitle assembles a WebVTT playlist into a single .vtt file.
 func downloadHLSSubtitle(j *Job, f *fetcher, playlistURL, dest string) error {
-	text, _, err := f.text(j.ctx, playlistURL)
+	text, final, err := f.text(j.ctx, playlistURL)
 	if err != nil {
 		return err
 	}
@@ -364,7 +366,7 @@ func downloadHLSSubtitle(j *Job, f *fetcher, playlistURL, dest string) error {
 	if !strings.Contains(text, "#EXTM3U") {
 		return os.WriteFile(dest, []byte(text), 0o644)
 	}
-	pl, err := parseHLSPlaylist(text, playlistURL)
+	pl, err := parseHLSPlaylist(text, final)
 	if err != nil {
 		return err
 	}

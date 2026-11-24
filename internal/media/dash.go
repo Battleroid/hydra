@@ -537,8 +537,7 @@ func runDASH(j *Job) (string, error) {
 	}
 
 	j.setStage(StageReading)
-	raw, _, err := f.get(j.ctx, j.spec.URL, "", bodyAny)
-	final := j.spec.URL
+	raw, final, err := f.get(j.ctx, j.spec.URL, "", bodyAny)
 	if err != nil {
 		return "", fmt.Errorf("loading manifest: %w", err)
 	}
