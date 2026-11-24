@@ -282,6 +282,9 @@ func (j *Job) Run(ctx context.Context) (res Result, err error) {
 			_ = os.Remove(j.claimed)
 		}
 		if j.pieces != nil {
+			if ok {
+				j.pieces.directSummary()
+			}
 			j.pieces.close()
 		}
 		j.claimed = ""

@@ -232,7 +232,7 @@ func fetchSegmentVia(ctx context.Context, f *fetcher, ps *pieceSet, keys *keyCac
 		return decryptAES128(data, key, iv)
 	}
 	if ps != nil {
-		return ps.segment(ctx, seg, segmentCheck(seg.URL, decrypt))
+		return ps.segment(ctx, seg, decrypt)
 	}
 	data, err := f.bytes(ctx, seg.URL, seg.ByteRange)
 	if err != nil {
