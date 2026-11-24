@@ -196,5 +196,5 @@ kit's own motion already honours it.
 .app-pieces__grid:focus-visible { outline: 2px solid var(--accent); outline-offset: 0.1875rem; }
 .app-pieces__summary { margin: var(--space-3) 0 0; }
 .app-pieces__h { margin: var(--space-4) 0 var(--space-2); font-size: 0.9375rem; }
-.app-pieces__share { width: 8rem; vertical-align: middle; }
+.app-pieces__share { display: inline-block; width: 8rem; vertical-align: middle; }
 .app-pieces__tip { position: absolute; z-index: 5; max-width: min(28rem, 100%); padding: var(--space-1) var(--space-2); background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); font-size: 0.8125rem; pointer-events: none; }

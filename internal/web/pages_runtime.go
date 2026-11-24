@@ -103,12 +103,12 @@ func settingNote(f SettingField) string {
 		}
 		return "saved here · default " + def
 	case "env":
-		return "from " + f.Env
+		return "from " + f.Env + " · default " + f.Default
 	}
 	if f.Env != "" {
-		return "default · " + f.Env + " not set"
+		return f.Env + " not set"
 	}
-	return "default"
+	return "built in"
 }
 
 // settingsRuntimeSave is POST /settings/runtime: one section's form. Only

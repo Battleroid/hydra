@@ -130,7 +130,7 @@ func animatePieces(ctx context.Context, jobs *webtest.Jobs) {
 			var sim *webtest.PieceSim
 			if n%2 == 1 {
 				sim = webtest.NewPieceSim(n, 10, webtest.SimCarriers(5),
-					webtest.SimTrack{Name: "file", Unit: "bytes", Count: 320, Size: 4 << 20, Resumed: 24})
+					webtest.SimTrack{Name: "file", Unit: "bytes", Count: 960, Size: 4 << 20, Resumed: 40})
 			} else {
 				ads := []int{}
 				for i := 300; i < 330; i++ {

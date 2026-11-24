@@ -109,6 +109,9 @@ export function mountPieces(root, id) {
           g.fillStyle = colors.a;
           if (f === null) g.fillRect(x, y + CELL - 3, CELL, 3); // size not known yet: a bar along the bottom
           else g.fillRect(x, y + CELL * (1 - f), CELL, CELL * f); // fills from the bottom
+          g.strokeStyle = colors.a; // the outline keeps a cell that has barely started visible
+          g.lineWidth = 1;
+          g.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
           continue;
         }
         g.fillStyle = colors[ch] ?? colors["."];
@@ -162,6 +165,7 @@ export function mountPieces(root, id) {
       bar.textContent = `${pct}%`;
       bar.setAttribute("aria-label", `${c.carrier}: ${pct}% of the bytes`);
       const share = document.createElement("td");
+      share.className = "app-nowrap";
       share.append(bar, document.createTextNode(` ${pct}%`));
       tr.append(td(c.carrier, "pb-mono"), td(String(c.pieces), "pb-mono"), td(fmtBytes(c.bytes), "pb-mono app-nowrap"), share);
       return tr;
