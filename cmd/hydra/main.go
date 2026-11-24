@@ -162,15 +162,7 @@ func serve() error {
 		Logf:           func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) },
 	})
 	// A saved change applies here, before the settings page hears "saved".
-	set.Subscribe(func(old, cur settings.Values) {
-		q.SetLimits(cur.Jobs, cur.PerHost)
-		media.SetBandwidthLimit(cur.BandwidthKiB)
-		if pool != nil {
-			pool.SetLive(poolLive(cur))
-		}
-		log.Info("settings applied", "jobs", cur.Jobs, "perHost", cur.PerHost, "segments", cur.Segments,
-			"bandwidthKiB", cur.BandwidthKiB, "pool", cur.PoolEnabled, "poolDefault", cur.PoolDefault, "direct", cur.PoolDirect)
-	})
+	set.Subscribe(applySettings(q, pool, log))
 	if err := q.Start(ctx); err != nil {
 		return err
 	}
@@ -286,6 +278,21 @@ func tokenCmd(args []string) error {
 	}
 	fmt.Println(plain)
 	return nil
+}
+
+// applySettings is the settings subscriber: it puts a saved change into
+// effect (queue limits, the bandwidth cap, the pool's knobs); segments per
+// job and the pool mode knobs are read per job by the adapters.
+func applySettings(q *queue.Manager, pool *proxypool.Pool, log *slog.Logger) func(old, cur settings.Values) {
+	return func(_, cur settings.Values) {
+		q.SetLimits(cur.Jobs, cur.PerHost)
+		media.SetBandwidthLimit(cur.BandwidthKiB)
+		if pool != nil {
+			pool.SetLive(poolLive(cur))
+		}
+		log.Info("settings applied", "jobs", cur.Jobs, "perHost", cur.PerHost, "segments", cur.Segments,
+			"bandwidthKiB", cur.BandwidthKiB, "pool", cur.PoolEnabled, "poolDefault", cur.PoolDefault, "direct", cur.PoolDirect)
+	}
 }
 
 // parsePrefixes accepts CIDRs and bare addresses.
