@@ -30,13 +30,13 @@ with it); "queue.stats" is the tiles and the storage bar.
       <p class="pb-popover__title">Filtering the queue</p>
       <p>Type a key and a value, or just words. Keys combine; a comma lists alternatives. Put <code class="pb-mono">-</code> in front to leave a match out.</p>
       <dl class="pb-dl app-help-keys">
-        <div><dt>status</dt><dd class="pb-mono">status:failed &nbsp;status:queued,paused &nbsp;status:active</dd></div>
-        <div><dt>host</dt><dd class="pb-mono">host:example.com &nbsp;-host:x.com</dd></div>
-        <div><dt>rule</dt><dd class="pb-mono">rule:default</dd></div>
-        <div><dt>kind</dt><dd class="pb-mono">kind:hls &nbsp;kind:dash &nbsp;kind:direct</dd></div>
-        <div><dt>added</dt><dd class="pb-mono">added:today &nbsp;added:7d &nbsp;added:&gt;2026-11-20 &nbsp;added:&lt;2026-11-20 &nbsp;added:2026-11-20..2026-11-23</dd></div>
-        <div><dt>size</dt><dd class="pb-mono">size:&gt;1g &nbsp;size:&lt;500m &nbsp;size:1g..2g</dd></div>
-        <div><dt>words</dt><dd class="pb-mono">lecture &nbsp;"two words" &nbsp;-draft</dd></div>
+        <div><dt>status</dt><dd class="pb-mono"><span class="app-help-eg">status:failed</span> <span class="app-help-eg">status:queued,paused</span> <span class="app-help-eg">status:active</span></dd></div>
+        <div><dt>host</dt><dd class="pb-mono"><span class="app-help-eg">host:example.com</span> <span class="app-help-eg">-host:x.com</span></dd></div>
+        <div><dt>rule</dt><dd class="pb-mono"><span class="app-help-eg">rule:default</span></dd></div>
+        <div><dt>kind</dt><dd class="pb-mono"><span class="app-help-eg">kind:hls</span> <span class="app-help-eg">kind:dash</span> <span class="app-help-eg">kind:direct</span></dd></div>
+        <div><dt>added</dt><dd class="pb-mono"><span class="app-help-eg">added:today</span> <span class="app-help-eg">added:7d</span> <span class="app-help-eg">added:&gt;2026-11-20</span> <span class="app-help-eg">added:&lt;2026-11-20</span> <span class="app-help-eg">added:2026-11-20..2026-11-23</span></dd></div>
+        <div><dt>size</dt><dd class="pb-mono"><span class="app-help-eg">size:&gt;1g</span> <span class="app-help-eg">size:&lt;500m</span> <span class="app-help-eg">size:1g..2g</span></dd></div>
+        <div><dt>words</dt><dd class="pb-mono"><span class="app-help-eg">lecture</span> <span class="app-help-eg">"two words"</span> <span class="app-help-eg">-draft</span></dd></div>
       </dl>
       <p>Days are the server's. Sizes use k, m, g and t as powers of 1000. Downloads with no size yet never match a size filter. Words are looked up in the title, page URL and destination.</p>
     </div>
@@ -148,7 +148,7 @@ with it); "queue.stats" is the tiles and the storage bar.
 {{define "jobs.progress"}}{{if or .Active (and .CanResume (gt .Progress.Percent 0.0))}}<div class="app-prog" data-prog>
   <progress class="pb-progressbar" max="100"{{if or (gt .Progress.Percent 0.0) (ne (print .Status) "resolving")}} value="{{pct .Percent}}"{{end}} data-prog-bar aria-label="Progress">{{pct .Percent}}%</progress>
   <span class="pb-mono app-prog__meta"><span data-prog-pct>{{pct .Percent}}%</span>{{if .Active}} · <span data-prog-speed>{{rate .Progress.SpeedBps}}</span> · <span data-prog-eta>{{if gt .Progress.ETASeconds 0.0}}{{duration .Progress.ETASeconds}} left{{else}}{{.Progress.Stage}}{{end}}</span>{{end}}</span>
-</div>{{else if .Size}}<span class="pb-mono app-sub">{{bytes .Size}}</span>{{else}}<span class="app-sub">—</span>{{end}}{{end}}
+</div>{{else if .Size}}<span class="pb-mono app-sub app-prog-size">{{bytes .Size}}</span>{{else}}<span class="app-sub">—</span>{{end}}{{end}}
 
 {{/* A row's actions: the likeliest one inline, the rest in the menu. Handled by js/queue.js (data-job-action). */}}
 {{define "jobs.actions"}}<div class="app-row-actions">

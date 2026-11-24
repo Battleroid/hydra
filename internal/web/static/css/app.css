@@ -156,3 +156,9 @@ kit's own motion already honours it.
 }
 .app-filter-help { width: min(34rem, calc(100vw - 2 * var(--space-4))); }
 .app-help-keys dd { white-space: normal; overflow-wrap: anywhere; font-size: 0.75rem; }
+.app-filter-help { max-height: calc(100dvh - 8rem); overflow-y: auto; }
+.app-help-eg { display: inline-block; margin-right: var(--space-3); white-space: nowrap; }
+/* The Size column shows a finished job's size from this width up; narrower, the progress cell still does. */
+@media (min-width: 62.0625rem) {
+  .app-prog-size { display: none; }
+}
