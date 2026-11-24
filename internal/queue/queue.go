@@ -1,0 +1,887 @@
+// Package queue schedules and runs download jobs.
+//
+// A job is: route (pick a rule) → resolve (extract a verified media URL from
+// the page) → render the destination → download. Signed media URLs expire, so
+// every attempt resolves again from the page URL, and an expiry-looking HTTP
+// failure mid-download triggers one immediate re-resolve.
+package queue
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hls-hydra/internal/web"
+)
+
+/* ------------------------------------------------------------------ */
+/* collaborators (adapted in cmd/hydra)                                */
+/* ------------------------------------------------------------------ */
+
+// Route is the router's answer for a page, before extraction.
+type Route struct {
+	Rule      string
+	Proxy     string
+	Overwrite string
+	Quality   *core.Quality
+	// Render produces the destination path relative to the library root,
+	// given the media facts known after extraction (ext, height, ...).
+	Render func(extra map[string]string) (string, error)
+}
+
+// Router picks a rule for a page.
+type Router func(pageURL *url.URL, title string, vars map[string]string) (*Route, error)
+
+// Resolver extracts one downloadable thing from a request.
+type Resolver func(ctx context.Context, req core.Request, proxy string, q core.Quality) (*core.Resolved, error)
+
+// Sink receives a running download's progress and log lines.
+type Sink interface {
+	Progress(core.Progress)
+	Log(level, msg string)
+}
+
+// DownloadInput is everything a download needs.
+type DownloadInput struct {
+	Resolved  *core.Resolved
+	RelPath   string // destination relative to the library root, with extension
+	Overwrite string
+	Proxy     string
+	Quality   core.Quality
+	SkipAds   bool
+}
+
+// DownloadResult is a finished download.
+type DownloadResult struct {
+	RelPath string // final path (may differ from the request after a rename)
+	Size    int64
+	Skipped bool
+}
+
+// Download is one running download.
+type Download interface {
+	Run(ctx context.Context) (DownloadResult, error)
+	Pause()
+	Resume()
+}
+
+// Downloader starts downloads.
+type Downloader func(jobID string, in DownloadInput, sink Sink) Download
+
+/* ------------------------------------------------------------------ */
+/* manager                                                             */
+/* ------------------------------------------------------------------ */
+
+// Options configures a Manager.
+type Options struct {
+	Store      *store.Store
+	Router     Router
+	Resolve    Resolver
+	Download   Downloader
+	RemoveFile func(rel string) error // deletes a library file (Delete with removeFile)
+
+	// IsExpired reports whether a download error means the media URL went
+	// stale (401/403/404/410), so re-resolving from the page may fix it.
+	IsExpired func(error) bool
+	// IsPermanent reports errors that retrying cannot fix (DRM, no media).
+	IsPermanent func(error) bool
+
+	Concurrency int             // global workers, default 3
+	PerHost     int             // per page host, default 2
+	MaxAttempts int             // per run of a job, default 3
+	Backoff     []time.Duration // between attempts, default 10s, 1m, 5m
+	Quality     core.Quality    // global default
+	SkipAds     bool
+	Logf        func(format string, args ...any)
+}
+
+// Manager implements web.Jobs.
+type Manager struct {
+	o Options
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	wake   chan struct{}
+
+	mu       sync.Mutex
+	pending  []string // queued job ids, FIFO
+	active   map[string]*run
+	perHost  map[string]int
+	progress map[string]core.Progress
+
+	bus  *broker
+	logs *logWriter
+}
+
+// run is one job's live execution.
+type run struct {
+	id     string
+	host   string
+	cancel context.CancelCauseFunc
+	mu     sync.Mutex
+	dl     Download
+	paused bool
+}
+
+var (
+	errCanceledByUser = errors.New("canceled")
+	errDeleted        = errors.New("deleted")
+)
+
+// New builds a manager. Call Start to begin scheduling.
+func New(o Options) *Manager {
+	if o.Concurrency <= 0 {
+		o.Concurrency = 3
+	}
+	if o.PerHost <= 0 {
+		o.PerHost = 2
+	}
+	if o.MaxAttempts <= 0 {
+		o.MaxAttempts = 3
+	}
+	if len(o.Backoff) == 0 {
+		o.Backoff = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}
+	}
+	if o.IsExpired == nil {
+		o.IsExpired = func(error) bool { return false }
+	}
+	if o.IsPermanent == nil {
+		o.IsPermanent = func(error) bool { return false }
+	}
+	if o.Logf == nil {
+		o.Logf = func(string, ...any) {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{
+		o: o, ctx: ctx, cancel: cancel,
+		wake:     make(chan struct{}, 1),
+		active:   map[string]*run{},
+		perHost:  map[string]int{},
+		progress: map[string]core.Progress{},
+		bus:      newBroker(),
+	}
+	m.logs = newLogWriter(o.Store, m.bus, o.Logf)
+	return m
+}
+
+// Start recovers persisted jobs and starts the scheduler. Jobs that were
+// running when the process stopped go back to the queue.
+func (m *Manager) Start(ctx context.Context) error {
+	jobs, err := m.o.Store.JobsByStatus(ctx, core.StatusQueued, core.StatusResolving, core.StatusDownloading, core.StatusMuxing, core.StatusPaused)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	for i := range jobs {
+		j := &jobs[i]
+		// Running jobs go back to the queue. A download that was held paused
+		// lost its partial data with the process, so it stays paused and
+		// starts over when resumed.
+		if j.Status.Active() {
+			j.Status = core.StatusQueued
+			j.Progress = core.Progress{}
+			j.UpdatedAt = time.Now().UTC()
+			if err := m.o.Store.PutJob(ctx, j); err != nil {
+				m.mu.Unlock()
+				return err
+			}
+		}
+		if j.Status == core.StatusQueued {
+			m.pending = append(m.pending, j.ID)
+		}
+	}
+	m.mu.Unlock()
+	m.logs.start(m.ctx)
+	m.wg.Add(1)
+	go m.loop()
+	m.kick()
+	return nil
+}
+
+// Close stops scheduling and cancels running jobs (they are recovered as
+// queued on the next start).
+func (m *Manager) Close() {
+	m.cancel()
+	m.mu.Lock()
+	for _, r := range m.active {
+		r.cancel(context.Canceled)
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
+	m.logs.flush()
+}
+
+func (m *Manager) kick() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) loop() {
+	defer m.wg.Done()
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		m.schedule()
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.wake:
+		case <-tick.C:
+		}
+	}
+}
+
+// schedule starts as many pending jobs as the limits allow, in FIFO order,
+// skipping jobs whose host is at its limit.
+func (m *Manager) schedule() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var keep []string
+	for _, id := range m.pending {
+		if len(m.active) >= m.o.Concurrency {
+			keep = append(keep, id)
+			continue
+		}
+		j, err := m.o.Store.GetJob(m.ctx, id)
+		if err != nil || j.Status != core.StatusQueued {
+			continue // deleted or changed state; drop from pending
+		}
+		if m.perHost[j.Host] >= m.o.PerHost {
+			keep = append(keep, id)
+			continue
+		}
+		ctx, cancel := context.WithCancelCause(m.ctx)
+		r := &run{id: id, host: j.Host, cancel: cancel}
+		m.active[id] = r
+		m.perHost[j.Host]++
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.execute(ctx, r, j)
+		}()
+	}
+	m.pending = keep
+}
+
+func (m *Manager) release(r *run) {
+	m.mu.Lock()
+	delete(m.active, r.id)
+	if m.perHost[r.host]--; m.perHost[r.host] <= 0 {
+		delete(m.perHost, r.host)
+	}
+	delete(m.progress, r.id)
+	m.mu.Unlock()
+	m.kick()
+}
+
+/* ------------------------------------------------------------------ */
+/* execution                                                           */
+/* ------------------------------------------------------------------ */
+
+func (m *Manager) execute(ctx context.Context, r *run, j *core.Job) {
+	defer m.release(r)
+	now := time.Now().UTC()
+	if j.StartedAt == nil {
+		j.StartedAt = &now
+	}
+	j.EndedAt = nil
+	j.Error = ""
+
+	var lastErr error
+	for attempt := 1; attempt <= m.o.MaxAttempts; attempt++ {
+		if attempt > 1 {
+			wait := m.o.Backoff[min(attempt-2, len(m.o.Backoff)-1)]
+			m.logf(j.ID, "info", "retrying in %s", wait.Round(time.Second))
+			select {
+			case <-ctx.Done():
+			case <-time.After(wait):
+			}
+		}
+		if ctx.Err() != nil {
+			lastErr = context.Cause(ctx)
+			break
+		}
+		res, err := m.attempt(ctx, r, j)
+		if err == nil {
+			end := time.Now().UTC()
+			j.EndedAt = &end
+			j.Error = ""
+			j.DestPath = res.RelPath
+			j.Size = res.Size
+			j.Status = core.StatusDone
+			if res.Skipped {
+				j.Status = core.StatusSkipped
+			}
+			j.Progress = core.Progress{Stage: "done", Percent: 100, BytesDone: res.Size, BytesTotal: res.Size}
+			m.save(j)
+			m.logf(j.ID, "info", "finished: %s (%s)", res.RelPath, humanBytes(res.Size))
+			return
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+		m.logf(j.ID, "error", "attempt %d failed: %v", attempt, err)
+		if m.o.IsPermanent(err) {
+			break
+		}
+	}
+
+	end := time.Now().UTC()
+	j.EndedAt = &end
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errDeleted):
+		return
+	case errors.Is(cause, errCanceledByUser):
+		j.Status, j.Error = core.StatusCanceled, ""
+	case m.ctx.Err() != nil:
+		// Shutting down: leave the row as-is; Start re-queues it.
+		return
+	default:
+		j.Status = core.StatusFailed
+		if lastErr != nil {
+			j.Error = lastErr.Error()
+		}
+	}
+	j.Progress.SpeedBps, j.Progress.ETASeconds = 0, 0
+	m.save(j)
+}
+
+// attempt runs one resolve+download, re-resolving once when the media URL
+// looks expired.
+func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadResult, error) {
+	j.Attempts++
+	a := core.Attempt{JobID: j.ID, N: j.Attempts, StartedAt: time.Now().UTC()}
+	finish := func(err error) {
+		end := time.Now().UTC()
+		a.EndedAt = &end
+		if err != nil {
+			a.Error = err.Error()
+		}
+		if perr := m.o.Store.PutAttempt(context.WithoutCancel(ctx), a); perr != nil {
+			m.o.Logf("attempt %s/%d: %v", j.ID, a.N, perr)
+		}
+	}
+	_ = m.o.Store.PutAttempt(ctx, a)
+
+	pageURL, err := url.Parse(j.Request.PageURL)
+	if err != nil {
+		finish(err)
+		return DownloadResult{}, err
+	}
+	route, err := m.o.Router(pageURL, j.Request.Title, j.Request.Vars)
+	if err != nil {
+		err = fmt.Errorf("router: %w", err)
+		finish(err)
+		return DownloadResult{}, err
+	}
+	j.Rule = route.Rule
+	quality := m.o.Quality
+	if route.Quality != nil {
+		quality = mergeQuality(quality, *route.Quality)
+	}
+	quality = mergeQuality(quality, j.Request.Quality)
+	overwrite := j.Request.OverwritePolicy()
+	if j.Request.Overwrite == "" && route.Overwrite != "" {
+		overwrite = route.Overwrite
+	}
+	skipAds := m.o.SkipAds
+	if j.Request.SkipAds != nil {
+		skipAds = *j.Request.SkipAds
+	}
+
+	for reresolve := 0; ; reresolve++ {
+		m.setStatus(j, core.StatusResolving, "resolving")
+		m.logf(j.ID, "info", "resolving %s (rule %s)", j.Request.PageURL, route.Rule)
+		res, err := m.o.Resolve(ctx, j.Request, route.Proxy, quality)
+		if err != nil {
+			err = fmt.Errorf("extract: %w", err)
+			finish(err)
+			return DownloadResult{}, err
+		}
+		j.Resolved = res
+		a.Resolver, a.MediaURL = res.Resolver, res.URL
+		if j.Title == "" && res.Title != "" {
+			j.Title = res.Title
+		}
+		m.logf(j.ID, "info", "picked %s %s via %s%s", res.Kind, redactURL(res.URL), res.Resolver, dims(res))
+
+		rel, err := route.Render(renderVars(j, res))
+		if err != nil {
+			err = fmt.Errorf("router: %w", err)
+			finish(err)
+			return DownloadResult{}, err
+		}
+		j.DestPath = rel
+		m.setStatus(j, core.StatusDownloading, "downloading")
+
+		dl := m.o.Download(j.ID, DownloadInput{
+			Resolved: res, RelPath: rel, Overwrite: overwrite, Proxy: route.Proxy,
+			Quality: quality, SkipAds: skipAds,
+		}, &sink{m: m, job: j})
+		r.mu.Lock()
+		r.dl = dl
+		if r.paused {
+			dl.Pause()
+		}
+		r.mu.Unlock()
+		out, err := dl.Run(ctx)
+		r.mu.Lock()
+		r.dl = nil
+		r.mu.Unlock()
+		if err == nil {
+			finish(nil)
+			return out, nil
+		}
+		if reresolve == 0 && ctx.Err() == nil && m.o.IsExpired(err) {
+			m.logf(j.ID, "warn", "media URL rejected (%v); resolving again from the page", err)
+			continue
+		}
+		finish(err)
+		return DownloadResult{}, err
+	}
+}
+
+// renderVars are the post-extraction facts the router's templates can use.
+func renderVars(j *core.Job, res *core.Resolved) map[string]string {
+	v := map[string]string{
+		"ext":  strings.TrimPrefix(res.Ext, "."),
+		"kind": res.Kind,
+		"job":  j.ID,
+	}
+	if v["ext"] == "" {
+		v["ext"] = "mp4"
+	}
+	if res.Width > 0 {
+		v["width"] = strconv.Itoa(res.Width)
+	}
+	if res.Height > 0 {
+		v["height"] = strconv.Itoa(res.Height)
+	}
+	if res.Duration > 0 {
+		v["duration"] = strconv.Itoa(int(res.Duration + 0.5))
+	}
+	if j.Request.Title == "" && res.Title != "" {
+		v["title"] = res.Title
+	}
+	if j.Request.Dest != "" {
+		v["dest"] = j.Request.Dest
+	}
+	if j.Request.Filename != "" {
+		v["filename"] = j.Request.Filename
+	}
+	return v
+}
+
+func mergeQuality(base, over core.Quality) core.Quality {
+	if over.MaxHeight > 0 {
+		base.MaxHeight = over.MaxHeight
+	}
+	if over.HighFPS {
+		base.HighFPS = true
+	}
+	return base
+}
+
+func (m *Manager) setStatus(j *core.Job, st core.Status, stage string) {
+	j.Status = st
+	j.Progress.Stage = stage
+	m.mu.Lock()
+	if r := m.active[j.ID]; r != nil {
+		r.mu.Lock()
+		if r.paused && st == core.StatusDownloading {
+			j.Status = core.StatusPaused
+		}
+		r.mu.Unlock()
+	}
+	m.mu.Unlock()
+	m.save(j)
+}
+
+// save persists a job and announces it.
+func (m *Manager) save(j *core.Job) {
+	j.UpdatedAt = time.Now().UTC()
+	if err := m.o.Store.PutJob(context.WithoutCancel(m.ctx), j); err != nil {
+		m.o.Logf("save job %s: %v", j.ID, err)
+	}
+	cp := *j
+	m.bus.publish(core.Event{Type: "job", JobID: j.ID, Job: &cp})
+}
+
+func (m *Manager) logf(id, level, format string, args ...any) {
+	m.logs.add(core.LogLine{JobID: id, At: time.Now().UTC(), Level: level, Msg: fmt.Sprintf(format, args...)})
+}
+
+// sink adapts a download's progress and logs to the manager.
+type sink struct {
+	m   *Manager
+	job *core.Job
+}
+
+// Progress is called from the download's own goroutine: it only touches
+// manager state under the lock, never the job struct the worker owns. The
+// muxing stage is surfaced by overlay rather than persisted.
+func (s *sink) Progress(p core.Progress) {
+	s.m.mu.Lock()
+	s.m.progress[s.job.ID] = p
+	s.m.mu.Unlock()
+	s.m.bus.publish(core.Event{Type: "progress", JobID: s.job.ID, Progress: &p})
+}
+
+func (s *sink) Log(level, msg string) { s.m.logf(s.job.ID, level, "%s", msg) }
+
+/* ------------------------------------------------------------------ */
+/* web.Jobs                                                            */
+/* ------------------------------------------------------------------ */
+
+var _ web.Jobs = (*Manager)(nil)
+
+// Submit validates and enqueues a request.
+func (m *Manager) Submit(ctx context.Context, req core.Request) (*core.Job, error) {
+	req.PageURL = strings.TrimSpace(req.PageURL)
+	u, err := url.Parse(req.PageURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%w: pageUrl must be an absolute http(s) URL", core.ErrInvalid)
+	}
+	if len(req.Media) > 20 {
+		req.Media = req.Media[:20]
+	}
+	for _, h := range req.Media {
+		hu, err := url.Parse(h.URL)
+		if err != nil || (hu.Scheme != "http" && hu.Scheme != "https") {
+			return nil, fmt.Errorf("%w: media url %q", core.ErrInvalid, h.URL)
+		}
+	}
+	if len(req.Title) > 500 {
+		req.Title = req.Title[:500]
+	}
+	now := time.Now().UTC()
+	j := &core.Job{
+		ID: newID(), Request: req, Status: core.StatusQueued,
+		Host: strings.ToLower(u.Hostname()), Title: strings.TrimSpace(req.Title),
+		CreatedAt: now, UpdatedAt: now,
+	}
+	// Preview the destination now so the client can show it; the real path
+	// is rendered again once the media is known.
+	if route, err := m.o.Router(u, req.Title, req.Vars); err == nil {
+		j.Rule = route.Rule
+		preview := renderVars(j, &core.Resolved{Ext: guessExt(req)})
+		if rel, err := route.Render(preview); err == nil {
+			j.DestPath = rel
+		}
+	} else {
+		return nil, fmt.Errorf("%w: %v", core.ErrInvalid, err)
+	}
+	if err := m.o.Store.PutJob(ctx, j); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.pending = append(m.pending, j.ID)
+	m.mu.Unlock()
+	cp := *j
+	m.bus.publish(core.Event{Type: "job", JobID: j.ID, Job: &cp})
+	m.logf(j.ID, "info", "queued %s", req.PageURL)
+	m.kick()
+	return j, nil
+}
+
+func guessExt(req core.Request) string {
+	for _, h := range req.Media {
+		if u, err := url.Parse(h.URL); err == nil {
+			switch e := strings.ToLower(strings.TrimPrefix(path.Ext(u.Path), ".")); e {
+			case "webm", "mkv", "mov", "m4a":
+				return e
+			}
+		}
+	}
+	return "mp4"
+}
+
+// List returns jobs with live progress overlaid.
+func (m *Manager) List(ctx context.Context, f web.JobFilter) ([]core.Job, int, error) {
+	jobs, total, err := m.o.Store.ListJobs(ctx, store.Filter{
+		Status: f.Status, Host: f.Host, Query: f.Query, ShowHidden: f.ShowHidden, Limit: f.Limit, Offset: f.Offset,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	m.mu.Lock()
+	for i := range jobs {
+		m.overlay(&jobs[i])
+	}
+	m.mu.Unlock()
+	return jobs, total, nil
+}
+
+// Get returns one job with live progress.
+func (m *Manager) Get(ctx context.Context, id string) (*core.Job, error) {
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.overlay(j)
+	m.mu.Unlock()
+	return j, nil
+}
+
+// overlay applies live progress to a stored job. Caller holds m.mu.
+func (m *Manager) overlay(j *core.Job) {
+	p, ok := m.progress[j.ID]
+	if !ok {
+		return
+	}
+	j.Progress = p
+	if p.Stage == "muxing" && j.Status == core.StatusDownloading {
+		j.Status = core.StatusMuxing
+	}
+}
+
+// Attempts lists a job's attempts.
+func (m *Manager) Attempts(ctx context.Context, id string) ([]core.Attempt, error) {
+	return m.o.Store.Attempts(ctx, id)
+}
+
+// Logs returns a job's recent log lines.
+func (m *Manager) Logs(ctx context.Context, id string, limit int) ([]core.LogLine, error) {
+	m.logs.flush()
+	return m.o.Store.Logs(ctx, id, limit)
+}
+
+// Retry re-queues a finished, failed or canceled job.
+func (m *Manager) Retry(ctx context.Context, id string) error {
+	m.mu.Lock()
+	_, running := m.active[id]
+	m.mu.Unlock()
+	if running {
+		return fmt.Errorf("%w: job is running", core.ErrInvalid)
+	}
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !j.Status.Terminal() && j.Status != core.StatusPaused {
+		return fmt.Errorf("%w: job is %s", core.ErrInvalid, j.Status)
+	}
+	j.Status, j.Error, j.EndedAt = core.StatusQueued, "", nil
+	j.Progress = core.Progress{}
+	m.save(j)
+	m.mu.Lock()
+	m.pending = append(m.pending, id)
+	m.mu.Unlock()
+	m.logf(id, "info", "re-queued")
+	m.kick()
+	return nil
+}
+
+// Pause holds a running download (keeping its worker and partial data) or
+// takes a queued job out of the schedule.
+func (m *Manager) Pause(ctx context.Context, id string) error {
+	m.mu.Lock()
+	r := m.active[id]
+	m.mu.Unlock()
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if r != nil {
+		r.mu.Lock()
+		r.paused = true
+		if r.dl != nil {
+			r.dl.Pause()
+		}
+		r.mu.Unlock()
+		if j.Status == core.StatusDownloading {
+			j.Status = core.StatusPaused
+			j.Progress.Stage = "held"
+			m.save(j)
+		}
+		return nil
+	}
+	if j.Status != core.StatusQueued {
+		return fmt.Errorf("%w: job is %s", core.ErrInvalid, j.Status)
+	}
+	j.Status = core.StatusPaused
+	j.Progress.Stage = "paused"
+	m.save(j)
+	return nil
+}
+
+// Resume undoes Pause.
+func (m *Manager) Resume(ctx context.Context, id string) error {
+	m.mu.Lock()
+	r := m.active[id]
+	m.mu.Unlock()
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if r != nil {
+		r.mu.Lock()
+		r.paused = false
+		if r.dl != nil {
+			r.dl.Resume()
+		}
+		r.mu.Unlock()
+		if j.Status == core.StatusPaused {
+			j.Status = core.StatusDownloading
+			j.Progress.Stage = "downloading"
+			m.save(j)
+		}
+		return nil
+	}
+	if j.Status != core.StatusPaused {
+		return fmt.Errorf("%w: job is %s", core.ErrInvalid, j.Status)
+	}
+	j.Status = core.StatusQueued
+	j.Progress = core.Progress{}
+	m.save(j)
+	m.mu.Lock()
+	m.pending = append(m.pending, id)
+	m.mu.Unlock()
+	m.kick()
+	return nil
+}
+
+// Cancel stops a running or queued job.
+func (m *Manager) Cancel(ctx context.Context, id string) error {
+	m.mu.Lock()
+	r := m.active[id]
+	m.mu.Unlock()
+	if r != nil {
+		r.cancel(errCanceledByUser)
+		return nil
+	}
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if j.Status.Terminal() {
+		return nil
+	}
+	now := time.Now().UTC()
+	j.Status, j.EndedAt = core.StatusCanceled, &now
+	m.save(j)
+	return nil
+}
+
+// SetHidden hides or shows a job in the default listing.
+func (m *Manager) SetHidden(ctx context.Context, id string, hidden bool) error {
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	j.Hidden = hidden
+	m.save(j)
+	return nil
+}
+
+// Delete removes a job, cancelling it first; removeFile deletes the output.
+func (m *Manager) Delete(ctx context.Context, id string, removeFile bool) error {
+	j, err := m.o.Store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	r := m.active[id]
+	m.mu.Unlock()
+	if r != nil {
+		r.cancel(errDeleted)
+	}
+	if removeFile && j.DestPath != "" && (j.Status == core.StatusDone || j.Status == core.StatusSkipped) && m.o.RemoveFile != nil {
+		if err := m.o.RemoveFile(j.DestPath); err != nil && !errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("remove file: %w", err)
+		}
+	}
+	m.logs.drop(id)
+	if err := m.o.Store.DeleteJob(ctx, id); err != nil {
+		return err
+	}
+	m.bus.publish(core.Event{Type: "removed", JobID: id})
+	return nil
+}
+
+// Subscribe streams events.
+func (m *Manager) Subscribe() (<-chan core.Event, func()) { return m.bus.subscribe() }
+
+// Stats summarises the queue.
+func (m *Manager) Stats(ctx context.Context) (web.Stats, error) {
+	counts, err := m.o.Store.Counts(ctx)
+	if err != nil {
+		return web.Stats{}, err
+	}
+	y, mo, d := time.Now().Date()
+	bytes, err := m.o.Store.BytesSince(ctx, time.Date(y, mo, d, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		return web.Stats{}, err
+	}
+	s := web.Stats{
+		Queued:     counts[core.StatusQueued] + counts[core.StatusPaused],
+		Active:     counts[core.StatusResolving] + counts[core.StatusDownloading] + counts[core.StatusMuxing],
+		Done:       counts[core.StatusDone] + counts[core.StatusSkipped],
+		Failed:     counts[core.StatusFailed],
+		BytesToday: bytes,
+	}
+	m.mu.Lock()
+	for _, p := range m.progress {
+		s.SpeedBps += p.SpeedBps
+	}
+	m.mu.Unlock()
+	return s, nil
+}
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+func newID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return strconv.FormatInt(time.Now().UnixMilli(), 36) + hex.EncodeToString(b)
+}
+
+// redactURL keeps scheme, host and path; signed query strings are secrets.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "?"
+	}
+	if u.RawQuery != "" {
+		u.RawQuery = "…"
+	}
+	u.User = nil
+	return u.String()
+}
+
+func dims(r *core.Resolved) string {
+	if r.Height > 0 {
+		return fmt.Sprintf(" (%dx%d)", r.Width, r.Height)
+	}
+	return ""
+}
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
