@@ -327,7 +327,11 @@ func (m *Manager) execute(ctx context.Context, r *run, j *core.Job) {
 			}
 			j.Progress = core.Progress{Stage: "done", Percent: 100, BytesDone: res.Size, BytesTotal: res.Size}
 			m.save(j)
-			m.logf(j.ID, "info", "finished: %s (%s)", res.RelPath, humanBytes(res.Size))
+			if res.Skipped {
+				m.logf(j.ID, "info", "skipped: %s is already in the library (overwrite policy skip)", res.RelPath)
+			} else {
+				m.logf(j.ID, "info", "finished: %s (%s)", res.RelPath, humanBytes(res.Size))
+			}
 			return
 		}
 		lastErr = err
