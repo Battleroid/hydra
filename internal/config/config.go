@@ -33,13 +33,19 @@ type Config struct {
 	MaxHeight      int    // HYDRA_MAX_HEIGHT (0 = best)
 	SkipAds        bool   // HYDRA_SKIP_ADS (true)
 	SegmentConc    int    // HYDRA_SEGMENT_CONCURRENCY (8)
+	BandwidthKiB   int    // HYDRA_BANDWIDTH: KiB/s across all downloads (0 = unlimited)
 	LogLevel       string // HYDRA_LOG_LEVEL (info)
 	TrustedProxy   []string
 	InsecureNoAuth bool // HYDRA_INSECURE_NO_AUTH=1 allows an empty admin password
 	ResolveTimeout time.Duration
 
 	// Proxy pool. Nothing is fetched or leased until a source is configured
-	// and a rule (or the default) picks a pool mode.
+	// and a rule (or the default) picks a pool mode. Concurrency, PerHost,
+	// SegmentConc, BandwidthKiB and the pool knobs below are the defaults of
+	// the runtime settings (internal/settings), which the settings page can
+	// override while the server runs.
+	Pool              bool          // HYDRA_POOL: on (default) | off: no pool at all, and nothing to switch on in the UI
+	PoolDirect        string        // HYDRA_POOL_DIRECT: never | fallback (default) | mix
 	PoolDefault       string        // HYDRA_POOL_DEFAULT: off (default) | single | spread
 	PoolSources       []string      // HYDRA_POOL_SOURCES: free-list URLs, optionally "socks5=https://..."
 	PoolCheckURL      string        // HYDRA_POOL_CHECK_URL: HTTPS target of the health check
@@ -112,12 +118,15 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		MaxAttempts:    num("HYDRA_MAX_ATTEMPTS", 3, 1, 10),
 		MaxHeight:      num("HYDRA_MAX_HEIGHT", 0, 0, 8640),
 		SegmentConc:    num("HYDRA_SEGMENT_CONCURRENCY", 8, 1, 32),
+		BandwidthKiB:   num("HYDRA_BANDWIDTH", 0, 0, 10_000_000),
 		SkipAds:        boolean("HYDRA_SKIP_ADS", true),
 		LogLevel:       strings.ToLower(str("HYDRA_LOG_LEVEL", "info")),
 		TrustedProxy:   splitList(getenv("HYDRA_TRUSTED_PROXIES")),
 		InsecureNoAuth: boolean("HYDRA_INSECURE_NO_AUTH", false),
 		ResolveTimeout: time.Duration(num("HYDRA_RESOLVE_TIMEOUT", 90, 10, 600)) * time.Second,
 
+		Pool:         boolean("HYDRA_POOL", true),
+		PoolDirect:   strings.ToLower(str("HYDRA_POOL_DIRECT", "fallback")),
 		PoolDefault:  strings.ToLower(str("HYDRA_POOL_DEFAULT", "off")),
 		PoolSources:  splitList(getenv("HYDRA_POOL_SOURCES")),
 		PoolCheckURL: str("HYDRA_POOL_CHECK_URL", DefaultPoolCheckURL),
@@ -138,6 +147,11 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	case "off", "single", "spread":
 	default:
 		errs = append(errs, fmt.Errorf("HYDRA_POOL_DEFAULT: want off, single or spread, got %q", c.PoolDefault))
+	}
+	switch c.PoolDirect {
+	case "never", "fallback", "mix":
+	default:
+		errs = append(errs, fmt.Errorf("HYDRA_POOL_DIRECT: want never, fallback or mix, got %q", c.PoolDirect))
 	}
 	if u, err := url.Parse(c.PoolCheckURL); err != nil || u.Scheme != "https" || u.Host == "" {
 		errs = append(errs, fmt.Errorf("HYDRA_POOL_CHECK_URL: want an absolute https URL (the check proves a TLS tunnel), got %q", c.PoolCheckURL))
