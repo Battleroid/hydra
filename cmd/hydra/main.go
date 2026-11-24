@@ -26,6 +26,7 @@ import (
 	"github.com/Battleroid/hls-hydra/internal/core"
 	"github.com/Battleroid/hls-hydra/internal/library"
 	"github.com/Battleroid/hls-hydra/internal/media"
+	"github.com/Battleroid/hls-hydra/internal/proxypool"
 	"github.com/Battleroid/hls-hydra/internal/queue"
 	"github.com/Battleroid/hls-hydra/internal/router"
 	"github.com/Battleroid/hls-hydra/internal/store"
@@ -107,14 +108,27 @@ func serve() error {
 	}
 	go eng.Watch(ctx)
 
+	pool, err := proxypool.New(ctx, proxypool.Options{
+		Store: st, Sources: cfg.PoolSources, File: cfg.ProxiesPath(),
+		CheckURL: cfg.PoolCheckURL, CheckInterval: cfg.PoolCheckInterval,
+		Max: cfg.PoolMax, PerProxy: cfg.PoolPerProxy, Log: log.With("pkg", "proxypool"),
+	})
+	if err != nil {
+		return fmt.Errorf("proxy pool: %w", err)
+	}
+	pool.Start(ctx)
+	defer pool.Close() // after the queue (defers run in reverse), so leases are back
+
 	q := queue.New(queue.Options{
 		Store:       st,
-		Router:      routerAdapter(eng),
+		Router:      routerAdapter(eng, cfg.PoolDefault),
 		Resolve:     resolverAdapter(cfg, extractHooks()),
 		Download:    downloaderAdapter(cfg),
 		RemoveFile:  lib.Remove,
 		IsExpired:   isExpired,
 		IsPermanent: isPermanent,
+		Pool:        poolOpener(pool, cfg),
+		IsIPBound:   isIPBound,
 		Concurrency: cfg.Concurrency,
 		PerHost:     cfg.PerHost,
 		MaxAttempts: cfg.MaxAttempts,
@@ -135,6 +149,7 @@ func serve() error {
 		Jobs: q, Rules: eng, Library: lib,
 		Tokens:        tokens{store.NewTokenService(st, cfg.APITokens)},
 		System:        newSystem(cfg, version),
+		Proxies:       proxiesAdapter{pool},
 		AdminPassword: cfg.AdminPassword, SessionKey: cfg.SessionKey,
 		PublicURL: cfg.PublicURL, Userscript: clients.Userscript,
 		TrustedProxies: trusted,

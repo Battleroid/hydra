@@ -19,6 +19,7 @@ Browser-side downloaders break on the same things, again and again. hydra does t
 - One-click or `Alt+Shift+D` from any page, or a button over any `<video>` at least 200 px wide.
 - HLS, DASH and progressive downloads; ffmpeg muxing; `yt-dlp` and an optional headless-Chrome sidecar as fallbacks for hard pages.
 - Rule file that routes each download into a folder structure, with a per-site proxy, quality cap and overwrite policy.
+- A proxy pool (free lists, a paste box, `proxies.txt`) that can carry a whole job through one proxy or spread its pieces over many.
 - Web UI with live progress, a job queue with retries, and a rule tester. *(Server work in progress.)*
 - Small image (Alpine, `ffmpeg`, a pinned `yt-dlp`), non-root, read-only root filesystem.
 
@@ -82,6 +83,7 @@ Authenticate with `Authorization: Bearer <token>`.
 |---|---|
 | `POST /api/v1/jobs` | `202 {"id","status","rule","destPath"}`; errors are `{"error": "..."}` with 400, 401, 429 or 5xx. |
 | `GET /api/v1/jobs/{id}` | The job: status, progress, resolved media, destination. |
+| `GET /api/v1/proxies` | Pool stats and every proxy (no credentials). `POST` adds `{"text": "..."}`, `DELETE /api/v1/proxies/{id}` removes one, `POST /api/v1/proxies/{id}/{check,disable,enable}`, `POST /api/v1/proxies:check`, and `GET`, `POST` and `DELETE /api/v1/proxies/sources` manage the lists. |
 | `GET /healthz` | `200` when the server is up. |
 
 The body of `POST /api/v1/jobs`:
@@ -118,6 +120,67 @@ rules:
 ```
 
 Every rendered path is sanitised and kept inside the library root. See [`deploy/rules.example.yaml`](deploy/rules.example.yaml) for a commented starting point. *(The rule engine is a separate package that is still being integrated; the file format may change before the first release.)*
+
+## Proxy pool
+
+hydra can spread downloads over many proxies, typically free public ones. It is off until you add proxies and a rule (or `HYDRA_POOL_DEFAULT`) asks for it.
+
+**Where proxies come from.** These can be combined:
+
+- **Free lists.** URLs fetched every 30 minutes, set in `HYDRA_POOL_SOURCES` or added on the **Proxies** page. Each line is `ip:port` or `scheme://[user:pass@]host:port`.
+  - Prefix a URL with a scheme (`socks5=https://…`) to say what its bare lines are. Otherwise a path containing `socks5` means SOCKS5, a file name containing `http` means HTTP, and anything else is detected on the first check.
+  - Lists are capped at 4 MiB. Only public IP addresses are accepted from them, so a list cannot point hydra at your own network.
+- **The Proxies page.** Paste one proxy per line.
+- **`/config/proxies.txt`.** One proxy per line. It is reloaded when it changes, and lines removed from it leave the pool.
+
+**Health.** A bounded checker (32 checks at once) fetches `HYDRA_POOL_CHECK_URL` through every proxy, by default `https://www.gstatic.com/generate_204`. That is Google's connectivity-check endpoint: HTTPS on a global anycast front, an empty 204 response, no cookies, and stable for over a decade.
+- The fetch runs through a CONNECT (or SOCKS) tunnel with certificate verification, so a proxy that cannot tunnel, intercepts TLS or rewrites the answer fails.
+- Healthy proxies are re-checked every `HYDRA_POOL_CHECK_INTERVAL`.
+
+**Scoring.**
+- Real download outcomes, bytes per second and errors, feed the same score as the health checks. The score is a Wilson lower bound on the success rate, weighted by latency and throughput, and the counts halve every 6 hours.
+- A failure that is the proxy's fault puts it in a cooldown that doubles with each failure in a row: from 20 s, from 1 min for 429, up to 1 h. That covers no connection, a broken or altered body, 403, 407, 429 and 5xx.
+- Five failures in a row mark a proxy dead. Dead proxies from lists are evicted after 6 hours.
+- A site's own errors, such as 404, do not count against a proxy.
+
+**Rule key `pool:`** is `off`, `single` or `spread`. A rule without it gets `HYDRA_POOL_DEFAULT` (default `off`). Setting both `proxy:` and `pool: single|spread` on one rule is a validation error.
+
+| Mode | What happens |
+|---|---|
+| `single` | One healthy proxy is leased for the job, and **both the resolve and the download** go through it, because signed links are often tied to the IP that fetched the page. Segment concurrency is held to `HYDRA_POOL_PER_PROXY`. |
+| `spread` | The resolve goes direct, or through `HYDRA_PROXY`. Then `HYDRA_POOL_SPREAD` proxies are leased, and the download's pieces are spread over them, with at most `HYDRA_POOL_PER_PROXY` in flight on each. Pieces are 4–16 MiB byte ranges of a file, or HLS/DASH segments. A failed piece is retried on a different proxy, and a range resumes where it stopped. A proxy that fails 3 times in a row is dropped from the job and replaced from the pool. A file whose server does not support ranges goes through one proxy at a time. |
+
+If `HYDRA_POOL_DEFAULT` is `single`, a rule with its own `proxy:` keeps that proxy. If the default is `spread`, such a rule resolves through its proxy and spreads only the pieces.
+
+**IP-bound links.** In spread mode, a piece may get 401 or 403 through two pool proxies before any piece of the job has got through, even though the job's own route has just fetched the manifest or size probe. It then marks the link as IP-bound and falls back to `single`: it resolves again and downloads through one proxy, within the same attempt. The job log says so, and that host starts in `single` for the next 6 hours. A 401 or 403 through a proxy is judged per piece. If another proxy then fetches the piece, the refusing proxy is charged. If a second proxy refuses it after other pieces got through, the link has expired: the queue resolves it again, and no proxy is charged.
+
+**Hostile proxies.** Free proxies are treated as hostile. In both modes, the download's pieces (ranges and segments) go through these checks:
+- HTTPS goes through CONNECT tunnels, so TLS is end to end. Pieces only carry Cookie and Authorization over HTTPS, to the media URL's own domain.
+- Every range answer must be a 206 with exactly the Content-Range that was asked for. Plain-HTTP pieces that start a file or segment must start with a media signature.
+- A piece try that receives nothing for 30 s is abandoned and retried.
+
+In `single` mode, the page fetch, the manifests and keys also go through the proxy, with the cookies the page needs. Use it only for sites where that is acceptable, or where the media is HTTPS. A proxy with a password does not work with the headless-Chrome stage, and yt-dlp receives the proxy password on its command line inside the container.
+- Proxy passwords never appear in job logs, the UI or the API. They are stored in the database, like `HYDRA_PROXY` is in the environment.
+- Leases are exclusive: a proxy serves one job at a time, so the per-proxy cap holds across jobs. They are released when the attempt ends, including on cancel.
+
+The **Proxies** page (`/proxies`) shows:
+- tiles for total, healthy, cooling, dead and in use;
+- the lists with their last fetch result and proxy count;
+- the paste box;
+- a table you can filter and sort, with re-check, disable and delete per proxy, plus "check all now".
+
+The same is available as JSON under `/api/v1/proxies`.
+
+| Variable | Default | |
+|---|---|---|
+| `HYDRA_POOL_DEFAULT` | `off` | Mode for rules without `pool:` (`off`, `single`, `spread`). |
+| `HYDRA_POOL_SOURCES` | none | Comma-separated free-list URLs, optionally `scheme=URL`. |
+| `HYDRA_POOL_CHECK_URL` | `https://www.gstatic.com/generate_204` | HTTPS target of the health check. |
+| `HYDRA_POOL_CHECK_INTERVAL` | `10m` | How often healthy proxies are re-checked (30s–24h). |
+| `HYDRA_POOL_MAX` | `2000` | Pool size cap. |
+| `HYDRA_POOL_SPREAD` | `8` | Proxies leased per spread job. |
+| `HYDRA_POOL_PER_PROXY` | `2` | Pieces in flight per proxy. |
+
 
 ## Development
 

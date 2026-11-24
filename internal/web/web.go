@@ -174,6 +174,7 @@ func (s *Server) routes() {
 	rt.Handle("POST /api/v1/rules/test", s.apiRuleTest, API(), MaxBody(maxRulesText+4096))
 	rt.Handle("GET /api/v1/events", s.events, API())
 
+	s.proxyRoutes(rt)
 	rt.Handle("GET /", s.notFound, Public())
 }
 

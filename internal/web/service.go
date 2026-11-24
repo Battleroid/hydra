@@ -160,6 +160,8 @@ type Deps struct {
 	Library Library
 	Tokens  Tokens
 	System  System
+	// Proxies is optional (nil: no pool).
+	Proxies Proxies
 
 	// AdminPassword protects the UI. Empty disables the UI login (and the
 	// server refuses to start unless HYDRA_INSECURE_NO_AUTH=1).
@@ -174,4 +176,28 @@ type Deps struct {
 	// TrustedProxies are reverse proxies (CIDRs) whose X-Forwarded-For is
 	// believed when working out the client address for rate limits.
 	TrustedProxies []netip.Prefix
+}
+
+// Proxies is the download proxy pool behind the Proxies page and
+// /api/v1/proxies. Deps.Proxies may be nil: the page then says the pool is
+// unavailable and the API answers 404. Types are in pages_proxies.go.
+type Proxies interface {
+	Stats(ctx context.Context) (ProxyStats, error)
+	// List returns every proxy (the pool is capped, a few thousand at most).
+	List(ctx context.Context) ([]ProxyInfo, error)
+	// Add parses pasted text, one proxy per line (ip:port, host:port or
+	// scheme://[user:pass@]host:port), into the manual source.
+	Add(ctx context.Context, text string) (ProxyAddResult, error)
+	// Delete removes proxies; an unknown id is core.ErrNotFound.
+	Delete(ctx context.Context, ids []string) error
+	SetDisabled(ctx context.Context, id string, disabled bool) error
+	// Check queues health checks; no ids means every proxy.
+	Check(ctx context.Context, ids []string) error
+	Sources(ctx context.Context) ([]ProxySource, error)
+	// AddSource adds a free-list URL (optionally "socks5=https://..."); a bad
+	// one is core.ErrInvalid.
+	AddSource(ctx context.Context, url string) error
+	// RemoveSource drops a list and the proxies only it supplied. Unknown is
+	// core.ErrNotFound; one set in HYDRA_POOL_SOURCES is core.ErrInvalid.
+	RemoveSource(ctx context.Context, url string) error
 }

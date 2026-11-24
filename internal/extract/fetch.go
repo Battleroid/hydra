@@ -2,6 +2,7 @@ package extract
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -42,7 +43,7 @@ func (e *Extractor) httpClient() (*http.Client, error) {
 	if e.opts.Proxy != "" {
 		pu, err := url.Parse(e.opts.Proxy)
 		if err != nil {
-			return nil, fmt.Errorf("proxy %q: %w", e.opts.Proxy, err)
+			return nil, errors.New("invalid proxy URL") // the parse error would quote its password
 		}
 		tr.Proxy = http.ProxyURL(pu)
 	} else {

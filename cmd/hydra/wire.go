@@ -27,13 +27,24 @@ import (
 
 /* --- router → queue ------------------------------------------------- */
 
-func routerAdapter(eng *router.Engine) queue.Router {
+// routerAdapter applies the global pool default (HYDRA_POOL_DEFAULT) to rules
+// without a pool: key. A rule with its own proxy: keeps it under a default of
+// single (single would replace that proxy for everything); under a default of
+// spread it resolves through its proxy and spreads only the pieces.
+func routerAdapter(eng *router.Engine, poolDefault string) queue.Router {
 	return func(u *url.URL, title string, vars map[string]string) (*queue.Route, error) {
 		m, err := eng.Match(u, title, vars)
 		if err != nil {
 			return nil, err
 		}
-		r := &queue.Route{Rule: m.Rule, Proxy: m.Proxy, Overwrite: m.Overwrite}
+		pool := m.Pool
+		if pool == "" {
+			pool = poolDefault
+			if m.Proxy != "" && pool == router.PoolSingle {
+				pool = router.PoolOff
+			}
+		}
+		r := &queue.Route{Rule: m.Rule, Proxy: m.Proxy, Pool: pool, Overwrite: m.Overwrite}
 		if m.Quality != (core.Quality{}) {
 			q := m.Quality
 			r.Quality = &q
@@ -103,10 +114,15 @@ func resolverAdapter(cfg config.Config, hooks extract.Hooks) queue.Resolver {
 type download struct {
 	j    *media.Job
 	root string
+	pool *poolSession // single mode: download outcomes feed the lease
 }
 
 func (d *download) Run(ctx context.Context) (queue.DownloadResult, error) {
+	start := time.Now()
 	res, err := d.j.Run(ctx)
+	if d.pool != nil {
+		d.pool.reportDownload(res.Size, time.Since(start), err)
+	}
 	if err != nil {
 		return queue.DownloadResult{}, err
 	}
@@ -118,6 +134,10 @@ func (d *download) Run(ctx context.Context) (queue.DownloadResult, error) {
 }
 func (d *download) Pause()  { d.j.Pause() }
 func (d *download) Resume() { d.j.Resume() }
+
+// spreadPieceSize overrides the spread part size (tests: the fixtures are
+// smaller than one 4 MiB part). 0 = automatic.
+var spreadPieceSize int64
 
 func downloaderAdapter(cfg config.Config) queue.Downloader {
 	return func(id string, in queue.DownloadInput, sink queue.Sink) queue.Download {
@@ -144,7 +164,19 @@ func downloaderAdapter(cfg config.Config) queue.Downloader {
 			EmbedSubtitles:     true,
 			Duration:           r.Duration,
 		}
-		return &download{j: media.NewJob(id, spec, sink), root: cfg.Library}
+		d := &download{root: cfg.Library}
+		if ps, ok := in.Pool.(*poolSession); ok {
+			// Pieces go over the leased proxies: several (spread) or the one
+			// that also carries the manifests (single, via spec.Proxy).
+			spec.Pieces = ps.chooser
+			spec.PieceSize = spreadPieceSize
+			if ps.single != nil {
+				spec.SegmentConcurrency = min(max(spec.SegmentConcurrency, 1), ps.perProxy)
+				d.pool = ps
+			}
+		}
+		d.j = media.NewJob(id, spec, sink)
+		return d
 	}
 }
 

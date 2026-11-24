@@ -24,7 +24,7 @@ Caddy waits for hydra's health check before starting, so a broken config shows u
 |---|---|
 | `downloads/` (`HYDRA_DOWNLOADS`) | The library, mounted at `/downloads`. Finished files land here, in the folders the rules pick. |
 | `hydra-data` volume | Database and in-progress files, mounted at `/data`. |
-| `config/` | Mounted at `/config`. `rules.yaml` lives here and decides where downloads land. Without one, hydra uses its built-in rule (`<host>/<yyyy-mm>/<title>.<ext>`); [`rules.example.yaml`](rules.example.yaml) is a commented starting point to copy to `config/rules.yaml`. Edit it in the web UI or by hand; changes are picked up without a restart. |
+| `config/` | Mounted at `/config`. `rules.yaml` lives here and decides where downloads land. Without one, hydra uses its built-in rule (`<host>/<yyyy-mm>/<title>.<ext>`); [`rules.example.yaml`](rules.example.yaml) is a commented starting point to copy to `config/rules.yaml`. Edit it in the web UI or by hand; changes are picked up without a restart. An optional `proxies.txt` here feeds the proxy pool. |
 | `caddy/Caddyfile` | The proxy. Reload with `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. |
 
 ## Using an existing media folder
@@ -78,6 +78,25 @@ docker compose --profile browser up -d
 ```
 
 `HYDRA_BROWSER_URL` is only meaningful while the profile is running; leave it unset otherwise. The address is the fixed IP compose gives `chrome`, not the name `chrome`: Chrome's DevTools endpoint answers `500 Host header is specified and is not an IP address or localhost` to any other host name. To make the profile the default, set `COMPOSE_PROFILES=browser` in `.env`.
+
+## Proxy pool
+
+The pool is off by default. Nothing is fetched, and no download uses it, until you do both of these:
+
+1. **Give it proxies.** Use any of:
+   - a free list in `HYDRA_POOL_SOURCES` (see the commented examples in `.env.example`);
+   - a list added on the **Proxies** page;
+   - a paste on that page;
+   - `config/proxies.txt`, one per line, reloaded when it changes.
+2. **Pick a mode.** Add `pool: single` or `pool: spread` to a rule (see [`rules.example.yaml`](rules.example.yaml)), or set `HYDRA_POOL_DEFAULT`.
+
+`single` sends one job through one proxy, resolve included. `spread` splits the download's pieces over `HYDRA_POOL_SPREAD` proxies. The [README](../README.md#proxy-pool) explains the modes, scoring and IP-bound fallback.
+
+- **Health checks.** They fetch `HYDRA_POOL_CHECK_URL` (default `https://www.gstatic.com/generate_204`) through each proxy. hydra therefore needs outbound HTTPS to that host and to the proxies themselves.
+- **Lists.** Free lists only contribute public IP addresses. A private address (a LAN proxy) has to go in `proxies.txt` or the paste box.
+- **Passwords.** Proxy passwords are kept in the database in the `hydra-data` volume, and never shown in the UI, the API or job logs.
+- **Checking it.** The **Proxies** page shows what the pool is doing: tiles, the lists' last fetch, and every proxy's state, latency, score and last error.
+
 
 ## Reverse-proxy notes
 

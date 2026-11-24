@@ -76,6 +76,36 @@ func TestPathCaptureExample(t *testing.T) {
 	}
 }
 
+func TestPoolModes(t *testing.T) {
+	rs := mustParse(t, `rules:
+  - name: spread
+    match: { host: a.test }
+    dest: x
+    pool: Spread
+  - name: single
+    match: { host: b.test }
+    dest: x
+    pool: single
+  - name: own-proxy
+    match: { host: c.test }
+    dest: x
+    proxy: socks5://vpn:1080
+    pool: off
+  - name: default
+    dest: x
+`)
+	for host, want := range map[string]string{"a.test": PoolSpread, "b.test": PoolSingle, "c.test": PoolOff, "d.test": ""} {
+		u, _ := url.Parse("https://" + host + "/v")
+		m, err := rs.Match(u, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Pool != want {
+			t.Errorf("%s: pool %q, want %q", host, m.Pool, want)
+		}
+	}
+}
+
 func TestMatchPrecedence(t *testing.T) {
 	now := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
 	nowFunc = func() time.Time { return now }
@@ -498,6 +528,9 @@ func TestValidation(t *testing.T) {
 		{"bad proxy", "rules:\n  - name: default\n    dest: x\n    proxy: 'nonsense'\n", []string{"proxy"}},
 		{"bad proxy scheme", "rules:\n  - name: default\n    dest: x\n    proxy: 'ftp://h:1'\n", []string{"scheme"}},
 		{"negative height", "rules:\n  - name: default\n    dest: x\n    quality: {maxHeight: -1}\n", []string{"maxHeight"}},
+		{"unknown pool mode", "rules:\n  - name: default\n    dest: x\n    pool: everywhere\n", []string{`"default"`, "line 2", "pool", "everywhere", "off, single or spread"}},
+		{"pool with proxy", "rules:\n  - name: a\n    match: {host: a}\n    dest: x\n    proxy: socks5://vpn:1080\n    pool: spread\n  - name: default\n    dest: x\n", []string{"rule #1", `"a"`, "line 2", "proxy and pool"}},
+		{"single pool with proxy", "rules:\n  - name: default\n    dest: x\n    pool: single\n    proxy: http://h:3128\n", []string{"proxy and pool"}},
 		{"default not last", "rules:\n  - name: default\n    dest: x\n  - name: a\n    match: {host: a}\n    dest: x\n", []string{"rule #1", "must be last"}},
 		{"no default", "rules:\n  - name: a\n    match: {host: a}\n    dest: x\n", []string{"last rule must have no match"}},
 		{"host wrong type", "rules:\n  - name: a\n    match: {host: {x: 1}}\n    dest: x\n  - name: default\n    dest: x\n", []string{"string or a list"}},

@@ -30,8 +30,11 @@ import (
 
 // Route is the router's answer for a page, before extraction.
 type Route struct {
-	Rule      string
-	Proxy     string
+	Rule  string
+	Proxy string
+	// Pool is the proxy-pool mode with the global default applied:
+	// "" or PoolOff, PoolSingle, PoolSpread.
+	Pool      string
 	Overwrite string
 	Quality   *core.Quality
 	// Render produces the destination path relative to the library root,
@@ -56,10 +59,36 @@ type DownloadInput struct {
 	Resolved  *core.Resolved
 	RelPath   string // destination relative to the library root, with extension
 	Overwrite string
-	Proxy     string
+	Proxy     string // single mode: the session's proxy
 	Quality   core.Quality
 	SkipAds   bool
+	PoolMode  string      // "" (off), PoolSingle or PoolSpread
+	Pool      PoolSession // the attempt's pool session, nil when off
 }
+
+// Proxy pool modes (router.Pool*).
+const (
+	PoolOff    = "off"
+	PoolSingle = "single"
+	PoolSpread = "spread"
+)
+
+// PoolSession is one attempt's hold on the proxy pool. The queue opens it
+// before resolving and closes it when the attempt ends, however it ends
+// (success, failure, cancel, delete), so no lease outlives its attempt.
+type PoolSession interface {
+	// Proxy is the proxy resolve and download go through in single mode;
+	// "" keeps the route's own (spread resolves direct or via the rule's
+	// proxy, then spreads only the download's pieces).
+	Proxy() string
+	// Scrub removes the session's proxy credentials from a message.
+	Scrub(msg string) string
+	// Close releases the proxies. err is how the attempt ended.
+	Close(err error)
+}
+
+// PoolOpener opens a session for a job attempt in mode single or spread.
+type PoolOpener func(ctx context.Context, jobID, host, mode string, logf func(level, msg string)) (PoolSession, error)
 
 // DownloadResult is a finished download.
 type DownloadResult struct {
@@ -95,6 +124,11 @@ type Options struct {
 	IsExpired func(error) bool
 	// IsPermanent reports errors that retrying cannot fix (DRM, no media).
 	IsPermanent func(error) bool
+	// Pool opens proxy-pool sessions; nil means pool modes fail the job.
+	Pool PoolOpener
+	// IsIPBound reports a spread download refused because the media link is
+	// tied to the address that resolved it; the attempt falls back to single.
+	IsIPBound func(error) bool
 
 	Concurrency int             // global workers, default 3
 	PerHost     int             // per page host, default 2
@@ -122,7 +156,14 @@ type Manager struct {
 
 	bus  *broker
 	logs *logWriter
+
+	// ipBound remembers hosts whose links turned out IP-bound, so their
+	// next spread jobs start in single mode. Guarded by mu.
+	ipBound map[string]time.Time
 }
+
+// ipBoundMemory is how long a host stays marked IP-bound.
+const ipBoundMemory = 6 * time.Hour
 
 // run is one job's live execution.
 type run struct {
@@ -159,6 +200,9 @@ func New(o Options) *Manager {
 	if o.IsPermanent == nil {
 		o.IsPermanent = func(error) bool { return false }
 	}
+	if o.IsIPBound == nil {
+		o.IsIPBound = func(error) bool { return false }
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
@@ -170,6 +214,7 @@ func New(o Options) *Manager {
 		perHost:  map[string]int{},
 		progress: map[string]core.Progress{},
 		bus:      newBroker(),
+		ipBound:  map[string]time.Time{},
 	}
 	m.logs = newLogWriter(o.Store, m.bus, o.Logf)
 	return m
@@ -407,10 +452,60 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 		skipAds = *j.Request.SkipAds
 	}
 
-	for reresolve := 0; ; reresolve++ {
+	// The proxy pool, when the route asks for it. The session lives for this
+	// attempt only and is closed whatever happens (defer), so a cancel or a
+	// delete releases its leases too.
+	mode := route.Pool
+	if mode == PoolOff {
+		mode = ""
+	}
+	if mode == PoolSpread && m.hostIPBound(j.Host) {
+		m.logf(j.ID, "info", "proxy pool: %s links were IP-bound recently; using single instead of spread", j.Host)
+		mode = PoolSingle
+	}
+	var sess PoolSession
+	scrub := func(s string) string {
+		if sess != nil {
+			return sess.Scrub(s)
+		}
+		return s
+	}
+	logf := func(level, msg string) { m.logf(j.ID, level, "%s", scrub(msg)) }
+	var outcome error
+	defer func() {
+		if sess != nil {
+			sess.Close(outcome)
+		}
+	}()
+	fail := func(err error) (DownloadResult, error) {
+		if sess != nil {
+			err = &scrubbed{err: err, msg: sess.Scrub(err.Error())}
+		}
+		outcome = err
+		finish(err)
+		return DownloadResult{}, err
+	}
+
+	reresolved, fellBack := false, false
+	for {
+		if mode != "" && sess == nil {
+			if m.o.Pool == nil {
+				return fail(fmt.Errorf("%w: rule %s asks for the proxy pool (%s), but this server has none", core.ErrInvalid, route.Rule, mode))
+			}
+			s, err := m.o.Pool(ctx, j.ID, j.Host, mode, logf)
+			if err != nil {
+				return fail(fmt.Errorf("proxy pool: %w", err))
+			}
+			sess = s
+		}
+		proxy := route.Proxy
+		if sess != nil && sess.Proxy() != "" {
+			proxy = sess.Proxy()
+		}
+
 		m.setStatus(j, core.StatusResolving, "resolving")
 		m.logf(j.ID, "info", "resolving %s (rule %s)", j.Request.PageURL, route.Rule)
-		res, err := m.o.Resolve(ctx, j.Request, route.Proxy, quality, func(level, msg string) { m.logf(j.ID, level, "%s", msg) })
+		res, err := m.o.Resolve(ctx, j.Request, proxy, quality, logf)
 		if err != nil {
 			if res != nil {
 				// Keep what was considered so the job page can show why
@@ -420,9 +515,7 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 					j.Title = res.Title
 				}
 			}
-			err = fmt.Errorf("extract: %w", err)
-			finish(err)
-			return DownloadResult{}, err
+			return fail(fmt.Errorf("extract: %w", err))
 		}
 		j.Resolved = res
 		a.Resolver, a.MediaURL = res.Resolver, res.URL
@@ -433,17 +526,15 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 
 		rel, err := route.Render(renderVars(j, res))
 		if err != nil {
-			err = fmt.Errorf("router: %w", err)
-			finish(err)
-			return DownloadResult{}, err
+			return fail(fmt.Errorf("router: %w", err))
 		}
 		j.DestPath = rel
 		m.setStatus(j, core.StatusDownloading, "downloading")
 
 		dl := m.o.Download(j.ID, DownloadInput{
-			Resolved: res, RelPath: rel, Overwrite: overwrite, Proxy: route.Proxy,
-			Quality: quality, SkipAds: skipAds,
-		}, &sink{m: m, job: j})
+			Resolved: res, RelPath: rel, Overwrite: overwrite, Proxy: proxy,
+			Quality: quality, SkipAds: skipAds, PoolMode: mode, Pool: sess,
+		}, &sink{m: m, job: j, scrub: scrub})
 		r.mu.Lock()
 		r.dl = dl
 		if r.paused {
@@ -458,13 +549,50 @@ func (m *Manager) attempt(ctx context.Context, r *run, j *core.Job) (DownloadRes
 			finish(nil)
 			return out, nil
 		}
-		if reresolve == 0 && ctx.Err() == nil && m.o.IsExpired(err) {
-			m.logf(j.ID, "warn", "media URL rejected (%v); resolving again from the page", err)
+		if ctx.Err() == nil && mode == PoolSpread && !fellBack && m.o.IsIPBound(err) {
+			// The signed link only works from the address that fetched the
+			// page, so pieces from other proxies are refused. Resolve and
+			// download again through one proxy.
+			m.logf(j.ID, "warn", "proxy pool: the media link is IP-bound (%s); falling back to single: resolving and downloading through one pool proxy", scrub(err.Error()))
+			m.markIPBound(j.Host)
+			sess.Close(err)
+			sess, mode, fellBack = nil, PoolSingle, true
 			continue
 		}
-		finish(err)
-		return DownloadResult{}, err
+		if !reresolved && ctx.Err() == nil && m.o.IsExpired(err) {
+			m.logf(j.ID, "warn", "media URL rejected (%s); resolving again from the page", scrub(err.Error()))
+			reresolved = true
+			continue
+		}
+		return fail(err)
 	}
+}
+
+// scrubbed is an error whose message had proxy credentials removed; it still
+// unwraps to the original for errors.Is.
+type scrubbed struct {
+	err error
+	msg string
+}
+
+func (e *scrubbed) Error() string { return e.msg }
+func (e *scrubbed) Unwrap() error { return e.err }
+
+func (m *Manager) hostIPBound(host string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at, ok := m.ipBound[host]
+	if ok && time.Since(at) > ipBoundMemory {
+		delete(m.ipBound, host)
+		return false
+	}
+	return ok
+}
+
+func (m *Manager) markIPBound(host string) {
+	m.mu.Lock()
+	m.ipBound[host] = time.Now()
+	m.mu.Unlock()
 }
 
 // renderVars are the post-extraction facts the router's templates can use.
@@ -539,8 +667,9 @@ func (m *Manager) logf(id, level, format string, args ...any) {
 
 // sink adapts a download's progress and logs to the manager.
 type sink struct {
-	m   *Manager
-	job *core.Job
+	m     *Manager
+	job   *core.Job
+	scrub func(string) string // removes pool proxy credentials
 }
 
 // Progress is called from the download's own goroutine: it only touches
@@ -553,7 +682,12 @@ func (s *sink) Progress(p core.Progress) {
 	s.m.bus.publish(core.Event{Type: "progress", JobID: s.job.ID, Progress: &p})
 }
 
-func (s *sink) Log(level, msg string) { s.m.logf(s.job.ID, level, "%s", msg) }
+func (s *sink) Log(level, msg string) {
+	if s.scrub != nil {
+		msg = s.scrub(msg)
+	}
+	s.m.logf(s.job.ID, level, "%s", msg)
+}
 
 /* ------------------------------------------------------------------ */
 /* web.Jobs                                                            */

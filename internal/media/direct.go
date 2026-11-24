@@ -228,9 +228,14 @@ func runDirect(j *Job) (string, error) {
 	conc := min(max(segmentConcurrency(j.spec.SegmentConcurrency), 1), 16)
 
 	j.setStage(StageDownloading)
-	if ranges && size > parallelThreshold && conc > 1 {
+	switch {
+	case j.pieces != nil && ranges && size > 0:
+		err = downloadSpread(j, j.pieces, rawURL, part, size)
+	case j.pieces != nil:
+		err = downloadSpreadStream(j, j.pieces, rawURL, part)
+	case ranges && size > parallelThreshold && conc > 1:
 		err = downloadRanged(j, f, rawURL, part, size, conc)
-	} else {
+	default:
 		err = downloadStream(j, f, rawURL, part, ranges)
 	}
 	if err != nil {
