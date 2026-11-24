@@ -1,0 +1,12 @@
+.git
+.github
+.worktrees
+bin
+node_modules
+**/*_test.go
+test
+docs
+Dockerfile
+.dockerignore
+**/.env
+downloads
