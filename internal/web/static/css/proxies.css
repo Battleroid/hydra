@@ -1,4 +1,67 @@
-/* The Proxies page (templates/proxies/index.html). Sort headers are links
- * there, so the order lives in the URL and works without script. */
-.app-proxies a.pb-th-sort { text-decoration: none; }
-.app-proxies .app-err { max-width: 28rem; }
+/* The Proxies page (templates/proxies/index.html). Layout on kit tokens only:
+ * rem, no hex. Sort headers are links there, so the order lives in the URL
+ * and works without script.
+ *
+ * Desktop: a comfortable table with five columns, the first taking the spare
+ * width, numbers right-aligned in the kit's tabular figures. Under 45rem each
+ * row (and each list) becomes a stacked card; the .app-k labels, hidden on
+ * desktop because the header row names the column, come back as captions.
+ */
+.app-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+.app-section > [role="tabpanel"][hidden] { display: none; }
+.app-proxies a.pb-th-sort, .app-lists a.pb-th-sort { text-decoration: none; }
+
+.app-k { display: none; }
+.app-px-name { font-size: 1rem; line-height: 1.5rem; color: var(--ink); }
+table.app-cards td { vertical-align: top; }
+.app-px-addr > .app-sub { margin-left: var(--space-2); }
+.app-section a[role="tab"] { text-decoration: none; }
+.app-px-state, .app-px-num, .app-px-last, .app-px-acts { white-space: nowrap; }
+.app-px-last { min-width: 9rem; }
+.app-px-time { display: block; }
+.app-px-err { display: block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-px-fullerr { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 .75rem/1.125rem var(--font-mono); }
+.app-px-url { display: block; font-family: var(--font-mono); font-size: .8125rem; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+
+/* Details: a native disclosure under the address, the error in full. */
+.app-px-more { margin-top: var(--space-1); }
+.app-px-more > summary { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; color: var(--accent); font-size: .8125rem; line-height: 1.25rem; list-style: none; }
+.app-px-more > summary::-webkit-details-marker { display: none; }
+.app-px-more > summary::before { content: "+"; display: inline-block; width: 1rem; text-align: center; font-family: var(--font-mono); }
+.app-px-more[open] > summary::before { content: "\2212"; }
+.app-px-more > summary:focus-visible { outline: var(--stroke-2) solid var(--accent); outline-offset: var(--stroke-2); }
+.app-px-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 var(--space-1); max-width: 40rem; }
+.app-px-dl > div { display: contents; }
+.app-px-dl dt { font: 600 .6875rem/1.25rem var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+.app-px-dl .app-url { font-family: var(--font-mono); font-size: .75rem; }
+.app-px-dl dd { margin: 0; min-width: 0; font-size: .875rem; line-height: 1.25rem; overflow-wrap: anywhere; white-space: normal; }
+
+@media (max-width: 45rem) {
+  table.app-cards, table.app-cards > tbody { display: block; }
+  table.app-cards > thead { display: none; }
+  table.app-cards > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2) var(--space-3); padding: var(--space-4); border-bottom: var(--stroke-1) solid var(--line); }
+  table.app-cards > tbody > tr:last-child { border-bottom: 0; }
+  table.app-cards > tbody > tr[hidden] { display: none; }
+  table.app-cards > tbody > tr > td { display: block; height: auto; padding: 0; border: 0; white-space: normal; min-width: 0; max-width: none; width: auto; }
+  table.app-cards > tbody > tr > td:first-child, table.app-cards > tbody > tr > td:last-child { padding-left: 0; padding-right: 0; }
+  table.app-cards > tbody > tr > td:hover { background: none; }
+  table.app-cards > tbody > tr > td.pb-table__empty { grid-column: 1 / -1; }
+  /* address and its actions share the first line; everything else is a captioned line */
+  table.app-cards > tbody > tr > td.app-px-addr { grid-column: 1; grid-row: 1; }
+  table.app-cards > tbody > tr > td.app-px-acts { grid-column: 2; grid-row: 1; text-align: right; }
+  table.app-cards > tbody > tr > td.app-px-state,
+  table.app-cards > tbody > tr > td.app-px-num,
+  table.app-cards > tbody > tr > td.app-px-last { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+  .app-k { display: inline; font: 600 .6875rem/1rem var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+  .app-px-time { display: inline; }
+  .app-px-err { flex-basis: 100%; max-width: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .app-px-dl { max-width: none; }
+  .app-px-name { overflow-wrap: anywhere; white-space: normal; }
+}
+
+/* Phone: five tiles in two rows (total and in use, then the three states) instead of three. */
+@media (max-width: 40rem) {
+  .app-proxy-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-2); }
+  .app-proxy-tiles > .app-tile { grid-column: span 2; order: 2; }
+  .app-proxy-tiles > .app-tile:first-child, .app-proxy-tiles > .app-proxy-tiles__inuse { grid-column: span 3; order: 1; }
+}

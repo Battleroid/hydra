@@ -14,12 +14,28 @@ import (
 // so it can be built and tested against fakes. cmd/hydra wires the real ones
 // (queue.Manager, router-backed rules, library.FS).
 
-// JobFilter narrows a job listing. Zero values mean "any".
+// JobFilter narrows and orders a job listing. Zero values mean "any". The
+// fields are those of store.Filter, in the same order: queue.Manager.List
+// converts one to the other, so keep the two in step.
 type JobFilter struct {
 	Status     []core.Status
-	Host       string // exact host match
-	Query      string // free text over title, page URL, dest path
+	Host       string   // exact host match
+	Hosts      []string // any of these hosts
+	NotHosts   []string
+	Rules      []string // any of these rule names (case-insensitive)
+	NotRules   []string
+	Kinds      []string // any of hls, dash, direct
+	NotKinds   []string
+	AddedIn    [][2]time.Time // [from, to) windows on the creation time; a zero end is open. All must hold.
+	AddedNot   [][2]time.Time // none may hold
+	SizeIn     [][2]int64     // [min, max] bytes, inclusive; a negative max is open. All must hold.
+	SizeNot    [][2]int64     // none may hold
+	Query      string         // free text over title, page URL, dest path
+	Terms      []string       // more free text, each its own substring
+	NotTerms   []string       // free text that must not occur
 	ShowHidden bool
+	Sort       string // one of SortKeys; "" lists newest first
+	Desc       bool
 	Limit      int // default 50
 	Offset     int
 }

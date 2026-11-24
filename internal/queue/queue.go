@@ -842,9 +842,7 @@ func guessExt(req core.Request) string {
 
 // List returns jobs with live progress overlaid.
 func (m *Manager) List(ctx context.Context, f web.JobFilter) ([]core.Job, int, error) {
-	jobs, total, err := m.o.Store.ListJobs(ctx, store.Filter{
-		Status: f.Status, Host: f.Host, Query: f.Query, ShowHidden: f.ShowHidden, Limit: f.Limit, Offset: f.Offset,
-	})
+	jobs, total, err := m.o.Store.ListJobs(ctx, store.Filter(f))
 	if err != nil {
 		return nil, 0, err
 	}

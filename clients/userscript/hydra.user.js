@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hydra
 // @namespace    https://github.com/Battleroid/hls-hydra
-// @version      0.1.0
+// @version      0.2.0
 // @description  Send the current page's video to your hls-hydra server.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -34,7 +34,9 @@
   const MAX_MEDIA = 20;
   const MIN_VIDEO_WIDTH = 200;
 
-  const DEFAULTS = Object.freeze({ server: DEFAULT_SERVER, token: '', showButton: true, maxHeight: 0 });
+  const DEFAULT_HOTKEY = 'Alt+Shift+D';
+
+const DEFAULTS = Object.freeze({ server: DEFAULT_SERVER, token: '', showButton: true, maxHeight: 0, hotkey: DEFAULT_HOTKEY });
 
   const MANIFEST_RE = /\.(m3u8|mpd)$/i;
   const DIRECT_RE = /\.(mp4|webm|m4v|mov)$/i;
@@ -160,6 +162,111 @@
     return /^https?:\/\/[^\s/]+/i.test(v) ? v : '';
   }
 
+  // ---- hotkey -------------------------------------------------------------
+  //
+  // A combo is {ctrl, alt, shift, meta, code}. It is stored as text such as
+  // "Ctrl+Alt+H" (modifiers in that order, then a key label). Matching is on
+  // KeyboardEvent.code, so a layout change moves nothing; the label is only
+  // what the dialog shows, and is the key's name on a US layout.
+
+  const NAMED_CODES = {
+    Space: 'Space', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+    ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';',
+    Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/',
+  };
+  const LABEL_TO_CODE = {};
+  const CODE_TO_LABEL = {};
+  (function () {
+    for (const code of Object.keys(NAMED_CODES)) { CODE_TO_LABEL[code] = NAMED_CODES[code]; LABEL_TO_CODE[NAMED_CODES[code].toLowerCase()] = code; }
+    for (let i = 0; i < 26; i++) {
+      const ch = String.fromCharCode(65 + i);
+      CODE_TO_LABEL['Key' + ch] = ch; LABEL_TO_CODE[ch.toLowerCase()] = 'Key' + ch;
+    }
+    for (let i = 0; i < 10; i++) {
+      CODE_TO_LABEL['Digit' + i] = String(i); LABEL_TO_CODE[String(i)] = 'Digit' + i;
+      CODE_TO_LABEL['Numpad' + i] = 'Num' + i; LABEL_TO_CODE['num' + i] = 'Numpad' + i;
+    }
+    for (let i = 1; i <= 24; i++) { CODE_TO_LABEL['F' + i] = 'F' + i; LABEL_TO_CODE['f' + i] = 'F' + i; }
+  })();
+
+  const MOD_NAMES = { ctrl: 'ctrl', control: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', meta: 'meta', cmd: 'meta', command: 'meta', win: 'meta', super: 'meta' };
+  const isFKey = (code) => /^F([1-9]|1\d|2[0-4])$/.test(code);
+
+  // "Ctrl+Alt+H" -> combo, or null when it is empty or not understood.
+  function parseCombo(text) {
+    if (typeof text !== 'string') return null;
+    const parts = text.split('+').map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const c = { ctrl: false, alt: false, shift: false, meta: false, code: '' };
+    for (const raw of parts) {
+      const t = raw.toLowerCase();
+      if (MOD_NAMES[t]) { c[MOD_NAMES[t]] = true; continue; }
+      const code = LABEL_TO_CODE[t];
+      if (!code || c.code) return null; // unknown key, or a second key
+      c.code = code;
+    }
+    return c.code ? c : null;
+  }
+
+  // combo -> "Ctrl+Alt+Shift+Meta+H"; '' for null.
+  function formatCombo(c) {
+    if (!c || !c.code || !CODE_TO_LABEL[c.code]) return '';
+    const out = [];
+    if (c.ctrl) out.push('Ctrl');
+    if (c.alt) out.push('Alt');
+    if (c.shift) out.push('Shift');
+    if (c.meta) out.push('Meta');
+    out.push(CODE_TO_LABEL[c.code]);
+    return out.join('+');
+  }
+
+  // A combo from a keydown; null for a bare modifier or a key with no name here.
+  function comboFromEvent(e) {
+    if (!e || !CODE_TO_LABEL[e.code]) return null;
+    return { ctrl: !!e.ctrlKey, alt: !!e.altKey, shift: !!e.shiftKey, meta: !!e.metaKey, code: e.code };
+  }
+
+  function matchesCombo(e, c) {
+    return !!(c && e && e.code === c.code &&
+      !!e.ctrlKey === c.ctrl && !!e.altKey === c.alt && !!e.shiftKey === c.shift && !!e.metaKey === c.meta);
+  }
+
+  // Combos the browser takes before the page sees them, so they could never fire.
+  const RESERVED = ['Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+Q', 'Ctrl+L', 'Ctrl+R', 'Ctrl+Shift+T', 'Ctrl+Shift+N', 'Alt+F4', 'F5', 'F12'];
+
+  // {ok:true} for a usable combo (or null: no hotkey), else {ok:false, error}.
+  function validateCombo(c) {
+    if (c === null || c === undefined || c === '') return { ok: true };
+    if (!c || !CODE_TO_LABEL[c.code]) return { ok: false, error: 'That key cannot be used.' };
+    if (!c.ctrl && !c.alt && !c.meta && !isFKey(c.code)) {
+      return { ok: false, error: 'Hold Ctrl, Alt or Meta with the key (Shift alone is not enough), or use an F key.' };
+    }
+    const text = formatCombo(c);
+    if (RESERVED.includes(text)) return { ok: false, error: text + ' is a browser shortcut and would never reach the page. Pick another.' };
+    return { ok: true };
+  }
+
+  // Inside a text field, a hotkey with only Shift (or none) would swallow typing.
+  function isEditable(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+  }
+  function hotkeyAllowedIn(target, c) {
+    return !isEditable(target) || !!(c && (c.ctrl || c.alt || c.meta));
+  }
+
+  // The stored hotkey: '' means off, a missing or unusable one means the default.
+  function normalizeHotkey(v) {
+    if (v === undefined || v === null) return DEFAULT_HOTKEY;
+    const text = String(v).trim();
+    if (text === '') return '';
+    const c = parseCombo(text);
+    return c && validateCombo(c).ok ? formatCombo(c) : DEFAULT_HOTKEY;
+  }
+
   function withDefaults(stored) {
     const s = Object.assign({}, DEFAULTS, stored || {});
     s.server = normalizeServer(s.server);
@@ -167,6 +274,7 @@
     s.showButton = s.showButton !== false && s.showButton !== 'false';
     const mh = parseInt(s.maxHeight, 10);
     s.maxHeight = mh > 0 ? mh : 0;
+    s.hotkey = normalizeHotkey(s.hotkey);
     return s;
   }
 
@@ -192,9 +300,10 @@
 
   if (globalThis.__HYDRA_TEST__) {
     globalThis.__HYDRA_TEST__.exports = {
-      DEFAULTS, MAX_MEDIA, MIN_VIDEO_WIDTH, PLACEHOLDER,
+      DEFAULTS, DEFAULT_HOTKEY, MAX_MEDIA, MIN_VIDEO_WIDTH, PLACEHOLDER,
       classify, videoSrc, dedupeCap, videoHints, resourceHints, collect,
-      buildRequest, snapshot, withDefaults, normalizeServer, needsSetup, jobPageUrl, interpret,
+      buildRequest, snapshot, withDefaults, parseCombo, formatCombo, comboFromEvent, matchesCombo, validateCombo, isEditable, hotkeyAllowedIn, normalizeHotkey,
+      normalizeServer, needsSetup, jobPageUrl, interpret,
     };
     return;
   }
@@ -206,6 +315,9 @@
   const KEY = 'hydra.settings';
   const loadSettings = () => withDefaults(GM_getValue(KEY, null));
   const saveSettings = (s) => GM_setValue(KEY, withDefaults(s));
+  let hotkey = parseCombo(loadSettings().hotkey);
+  // Another tab may have changed it: look again when this one gets focus.
+  window.addEventListener('focus', () => { hotkey = parseCombo(loadSettings().hotkey); });
 
   function request(opts) {
     return new Promise((resolve) => {
@@ -244,6 +356,11 @@
     input[type=text], input[type=password], input[type=number] { width: 100%; padding: 6px 8px; color: inherit; background: #1f2937; border: 1px solid #374151; border-radius: 5px; }
     .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
     button { padding: 6px 12px; border-radius: 5px; border: 1px solid #374151; color: #e5e7eb; background: #1f2937; cursor: pointer; }
+    .hk { display: flex; gap: 6px; }
+    .hk input { flex: 1; min-width: 0; cursor: pointer; font-family: ui-monospace, monospace; }
+    .hk input:focus, .hk input.rec { outline: 2px solid #2b6cb0; border-color: #2b6cb0; }
+    .hk-msg { min-height: 1.4em; margin-top: 4px; font-size: 12px; color: #9ca3af; }
+    .hk-msg.err { color: #fca5a5; }
     button.primary { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
   `;
   root.appendChild(style);
@@ -291,6 +408,10 @@
   const fToken = el('input', { type: 'password', autocomplete: 'off' });
   const fButton = el('input', { type: 'checkbox' });
   const fHeight = el('input', { type: 'number', min: '0', step: '1', placeholder: '0 = best' });
+  const fHotkey = el('input', { type: 'text', readOnly: true, autocomplete: 'off', placeholder: 'Click, then press the keys', id: 'hydra-hotkey', spellcheck: false });
+  const bHkClear = el('button', { type: 'button', textContent: 'Clear', title: 'No hotkey' });
+  const bHkReset = el('button', { type: 'button', textContent: 'Reset', title: 'Back to ' + DEFAULT_HOTKEY });
+  const hkMsg = el('div', { className: 'hk-msg', role: 'status' });
   const bCancel = el('button', { type: 'button', textContent: 'Cancel' });
   const bSave = el('button', { type: 'submit', className: 'primary', textContent: 'Save' });
   const form = el('form', null, [
@@ -299,10 +420,43 @@
     el('label', { textContent: 'API token' }), fToken,
     el('label', { textContent: 'Max height (px)' }), fHeight,
     el('label', { className: 'chk' }, [fButton, 'Show button over videos']),
+    el('label', { textContent: 'Hotkey: send this page', htmlFor: 'hydra-hotkey' }),
+    el('div', { className: 'hk' }, [fHotkey, bHkClear, bHkReset]), hkMsg,
     el('div', { className: 'row' }, [bCancel, bSave]),
   ]);
   dlg.appendChild(form);
   root.appendChild(dlg);
+
+  // -- hotkey recorder. hotkeyDraft is the combo text ('' = off) until Save.
+  let hotkeyDraft = DEFAULT_HOTKEY;
+  function showHotkey(msg, isErr) {
+    fHotkey.value = hotkeyDraft || 'None';
+    hkMsg.textContent = msg || (hotkeyDraft ? '' : 'The hotkey is off.');
+    hkMsg.className = 'hk-msg' + (isErr ? ' err' : '');
+  }
+  const isModifierCode = (code) => /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/.test(code);
+  fHotkey.addEventListener('focus', () => { fHotkey.classList.add('rec'); hkMsg.className = 'hk-msg'; hkMsg.textContent = 'Press the keys, Backspace to clear, Esc to stop.'; });
+  fHotkey.addEventListener('blur', () => { fHotkey.classList.remove('rec'); showHotkey(); });
+  fHotkey.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') return; // keep keyboard navigation
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat || e.isComposing) return;
+    const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+    if (bare && e.code === 'Escape') { fHotkey.blur(); return; }
+    if (bare && (e.code === 'Backspace' || e.code === 'Delete')) { hotkeyDraft = ''; showHotkey(); return; }
+    if (isModifierCode(e.code)) { // show what is held so far
+      fHotkey.value = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta'].filter(Boolean).join('+') + '+';
+      return;
+    }
+    const combo = comboFromEvent(e);
+    const v = validateCombo(combo);
+    if (!v.ok) { fHotkey.value = formatCombo(combo) || e.code; hkMsg.className = 'hk-msg err'; hkMsg.textContent = v.error; return; }
+    hotkeyDraft = formatCombo(combo);
+    showHotkey('Recorded ' + hotkeyDraft + '. Save to use it.');
+  });
+  bHkClear.addEventListener('click', () => { hotkeyDraft = ''; showHotkey(); });
+  bHkReset.addEventListener('click', () => { hotkeyDraft = DEFAULT_HOTKEY; showHotkey('Back to ' + DEFAULT_HOTKEY + '. Save to use it.'); });
 
   function openSettings() {
     const s = loadSettings();
@@ -310,6 +464,8 @@
     fToken.value = s.token;
     fHeight.value = s.maxHeight || '';
     fButton.checked = s.showButton;
+    hotkeyDraft = s.hotkey;
+    showHotkey();
     dlg.classList.add('open');
     fServer.focus();
   }
@@ -322,7 +478,8 @@
       showToast('Invalid server URL', 'Use http:// or https://', { error: true });
       return;
     }
-    saveSettings({ server, token: fToken.value, showButton: fButton.checked, maxHeight: fHeight.value });
+    saveSettings({ server, token: fToken.value, showButton: fButton.checked, maxHeight: fHeight.value, hotkey: hotkeyDraft });
+    hotkey = parseCombo(hotkeyDraft);
     closeSettings();
     if (!fButton.checked) hideButton();
     showToast('Settings saved', '');
@@ -405,12 +562,19 @@
   // -- triggers
   GM_registerMenuCommand('Send page to Hydra', () => send(null));
   GM_registerMenuCommand('Hydra settings', openSettings);
+  // Capture phase on window so the page's own handlers cannot swallow it; it
+  // stops the event only when the hotkey matches. Not while the dialog is open
+  // (the recorder lives there) and not while typing, unless the combo has a
+  // Ctrl, Alt or Meta in it.
   window.addEventListener('keydown', (e) => {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyD') {
-      e.preventDefault();
-      send(null);
-    }
-  });
+    if (!hotkey || e.repeat || e.isComposing || dlg.classList.contains('open')) return;
+    if (!matchesCombo(e, hotkey)) return;
+    const target = typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target;
+    if (!hotkeyAllowedIn(target, hotkey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send(null);
+  }, true);
 
   document.documentElement.appendChild(host);
 })();

@@ -71,14 +71,17 @@ kit's own motion already honours it.
 .app-menu form > button { width: 100%; }
 
 /* ---- queue ---- */
-.app-stats { display: grid; gap: var(--space-4); }
+.app-stats { display: grid; gap: var(--space-6); }
+.app-storage { padding: 0 var(--space-1); }
 .app-tiles { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
 @media (max-width: 40rem) {
   .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.app-filter { margin-bottom: var(--space-2); }
+/* The filter form wraps the kit toolbar, so the kit's ".pb-tablewrap > .pb-toolbar" padding does not reach it: the form carries it. */
+.app-filter { margin: 0; padding: var(--space-3) var(--space-4); border-bottom: var(--stroke-1) solid var(--line); }
+.app-filter > .app-toolbar-wrap { padding: 0; }
 .app-toolbar-wrap { flex-wrap: wrap; }
-.app-hidden-toggle { flex: none; padding-right: var(--space-2); }
+.app-hidden-toggle { flex: none; align-items: center; gap: var(--space-2); margin-left: var(--space-2); }
 .app-tile { min-height: 0; padding-bottom: var(--space-4); }
 .app-xs-meta { display: grid; gap: var(--space-1); justify-items: start; margin-top: var(--space-1); }
 .app-prog { display: grid; gap: var(--space-1); min-width: 8rem; }
@@ -145,6 +148,20 @@ kit's own motion already honours it.
 .app-why-list { display: grid; gap: var(--space-2); }
 .app-trace { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
 .app-trace > li { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+
+/* Queue sorting: the header buttons sort at any width; the sort menu stands in for them once columns drop out. */
+.app-sortbar { display: none; justify-content: flex-end; padding: var(--space-2) var(--space-4) 0; }
+@media (max-width: 87.5rem) {
+  .app-sortbar { display: flex; }
+}
+.app-filter-help { width: min(34rem, calc(100vw - 2 * var(--space-4))); }
+.app-help-keys dd { white-space: normal; overflow-wrap: anywhere; font-size: 0.75rem; }
+.app-filter-help { max-height: calc(100dvh - 8rem); overflow-y: auto; }
+.app-help-eg { display: inline-block; margin-right: var(--space-3); white-space: nowrap; }
+/* The Size column shows a finished job's size from this width up; narrower, the progress cell still does. */
+@media (min-width: 62.0625rem) {
+  .app-prog-size { display: none; }
+}
 
 /* ---- settings: runtime sections ---- */
 /* The control spans the label and description rows on the right; under 36rem it drops below them. */

@@ -301,6 +301,16 @@ type proxySortCol struct {
 
 type proxyOption struct{ Value, Label string }
 
+// proxyTab is one section of the page: the table, the paste box, the lists.
+// Each is a link to ?tab=, so it works without script and survives the
+// redirect after a form.
+type proxyTab struct {
+	Key, Label, Href string
+	Count            int // shown beside the label when Counted
+	Counted          bool
+	Selected         bool
+}
+
 type proxiesData struct {
 	Available bool
 	Stats     ProxyStats
@@ -315,8 +325,14 @@ type proxiesData struct {
 	Filter    proxyFilter
 	Filtered  bool
 	States    []proxyOption
+	SortOpts  []proxyOption // the same orders as the column headers, plus the ones that have no column
+	NeedDir   bool          // the direction is not the sort's natural one, so the filter form carries it
 	Cols      []proxySortCol
+	Tab       string // proxies | add | lists
+	Tabs      []proxyTab
 	Back      string // this view's URL, for the actions to return to
+	ListsBack string // where list actions return to: the Lists tab
+	TableBack string // where adding proxies returns to: the table, to see them arrive
 }
 
 func proxyTone(state string) string {
@@ -358,21 +374,50 @@ func (f proxyFilter) values() url.Values {
 	return v
 }
 
+// proxyTabs are the sections in page order.
+var proxyTabs = []struct{ key, label string }{{"proxies", "Proxies"}, {"add", "Add proxies"}, {"lists", "Lists"}}
+
+// parseProxyTab is the ?tab= value; anything else is the table.
+func parseProxyTab(q url.Values) string {
+	if t := q.Get("tab"); t == "add" || t == "lists" {
+		return t
+	}
+	return "proxies"
+}
+
+// tabURL is the page for a section, keeping the table's filter and order.
+func (f proxyFilter) tabURL(tab string) string {
+	v := f.values()
+	if tab != "proxies" {
+		v.Set("tab", tab)
+	}
+	if enc := v.Encode(); enc != "" {
+		return proxiesBaseURL + "?" + enc
+	}
+	return proxiesBaseURL
+}
+
 func (s *Server) proxiesData(r *http.Request) (proxiesData, error) {
 	f := parseProxyFilter(r.URL.Query())
-	d := proxiesData{Filter: f, Page: pageNum(r), Filtered: f.State != "" || f.Q != "", Back: proxiesBaseURL}
+	d := proxiesData{Filter: f, Page: pageNum(r), Filtered: f.State != "" || f.Q != "", Back: proxiesBaseURL, Tab: parseProxyTab(r.URL.Query())}
+	d.NeedDir = f.Dir != proxySorts[f.Sort]
+	d.Back = f.tabURL(d.Tab)
+	d.ListsBack = f.tabURL("lists")
+	d.TableBack = f.tabURL("proxies")
 	if enc := f.values().Encode(); enc != "" {
-		d.Back += "?" + enc
 		d.PagerHref = proxiesBaseURL + "?" + enc + "&page="
 	} else {
 		d.PagerHref = proxiesBaseURL + "?page="
 	}
 	d.States = []proxyOption{{"", "all states"}, {ProxyHealthy, "healthy"}, {ProxyCooling, "cooling"}, {ProxyDead, "dead"},
 		{ProxyUnchecked, "unchecked"}, {ProxyDisabled, "disabled"}, {"inuse", "in use"}}
+	d.SortOpts = []proxyOption{{"score", "Best score"}, {"latency", "Fastest"}, {"addr", "Address"}, {"state", "State"},
+		{"checked", "Last checked"}, {"successes", "Most successes"}, {"failures", "Most failures"}, {"source", "Source"}}
+	// Source, success and failure counts live in each row's details; the
+	// columns are what you scan by.
 	for _, c := range []struct{ key, label, class string }{
-		{"addr", "Proxy", ""}, {"state", "State", "app-hide-xs"}, {"latency", "Latency", "pb-num app-hide-xs"}, {"score", "Score", "pb-num"},
-		{"successes", "OK", "pb-num app-hide-sm"}, {"failures", "Failed", "pb-num app-hide-sm"}, {"source", "Source", "app-hide-lg"},
-		{"checked", "Checked", "app-hide-lg"},
+		{"addr", "Proxy", ""}, {"state", "State", ""}, {"latency", "Latency", "pb-num"}, {"score", "Score", "pb-num"},
+		{"checked", "Last checked", ""},
 	} {
 		col := proxySortCol{Key: c.key, Label: c.label, Class: c.class, AriaSort: "none"}
 		nf := f
@@ -391,6 +436,10 @@ func (s *Server) proxiesData(r *http.Request) (proxiesData, error) {
 		return d, nil
 	}
 	d.Available = true
+	for _, t := range proxyTabs {
+		tab := proxyTab{Key: t.key, Label: t.label, Href: f.tabURL(t.key), Selected: d.Tab == t.key}
+		d.Tabs = append(d.Tabs, tab)
+	}
 	ctx := r.Context()
 	var err error
 	if d.Stats, err = s.d.Proxies.Stats(ctx); err != nil {
@@ -408,6 +457,14 @@ func (s *Server) proxiesData(r *http.Request) (proxiesData, error) {
 		return d, err
 	}
 	d.All = len(list)
+	for i := range d.Tabs {
+		switch d.Tabs[i].Key {
+		case "proxies":
+			d.Tabs[i].Count, d.Tabs[i].Counted = d.All, true
+		case "lists":
+			d.Tabs[i].Count, d.Tabs[i].Counted = len(d.Sources), true
+		}
+	}
 	shown := f.apply(list)
 	d.Total = len(shown)
 	d.Pages = max((d.Total+proxyPageSize-1)/proxyPageSize, 1)

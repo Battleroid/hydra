@@ -149,7 +149,7 @@ test('settings defaults and normalisation', () => {
   assert.equal(d.server, '{{SERVER_URL}}');
   assert.equal(h.needsSetup(d), true);
   const s = h.withDefaults({ server: ' https://hydra.example.com/// ', token: ' tok ', showButton: false, maxHeight: '1080' });
-  assert.deepEqual(s, { server: 'https://hydra.example.com', token: 'tok', showButton: false, maxHeight: 1080 });
+  assert.deepEqual(s, { server: 'https://hydra.example.com', token: 'tok', showButton: false, maxHeight: 1080, hotkey: 'Alt+Shift+D' });
   assert.equal(h.needsSetup(s), false);
   assert.equal(h.withDefaults({ server: 'javascript:alert(1)' }).server, '');
   assert.equal(h.needsSetup({ ...s, token: '' }), true);
@@ -175,4 +175,106 @@ test('interpret: success and error mapping', () => {
   assert.equal(h.interpret(0, '').error, 'Cannot reach the server');
   assert.equal(h.interpret(502, '<html>').error, 'Server error 502');
   assert.equal(h.jobPageUrl('https://h.example', 'a b'), 'https://h.example/jobs/a%20b');
+});
+
+// ---- hotkey ----
+
+const ev = (code, mods = {}) => ({ code, ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift, metaKey: !!mods.meta });
+
+test('parseCombo: modifiers in any order and case, keys by code', () => {
+  assert.deepEqual(h.parseCombo('Ctrl+Alt+H'), { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyH' });
+  assert.deepEqual(h.parseCombo('shift+ctrl+f9'), { ctrl: true, alt: false, shift: true, meta: false, code: 'F9' });
+  assert.deepEqual(h.parseCombo('Cmd+Option+7'), { ctrl: false, alt: true, shift: false, meta: true, code: 'Digit7' });
+  assert.equal(h.parseCombo('Ctrl+/').code, 'Slash');
+  assert.equal(h.parseCombo('Alt+Up').code, 'ArrowUp');
+  assert.equal(h.parseCombo('Ctrl+Num5').code, 'Numpad5');
+});
+
+test('parseCombo: junk is null', () => {
+  for (const bad of ['', '   ', 'Ctrl+', 'Ctrl+Alt', 'Ctrl+A+B', 'Ctrl+Banana', 'Ctrl+Escape', '+', undefined, null, 5]) {
+    assert.equal(h.parseCombo(bad), null, String(bad));
+  }
+});
+
+test('formatCombo: canonical order, round-trips, empty for null', () => {
+  assert.equal(h.formatCombo({ ctrl: true, alt: true, shift: false, meta: false, code: 'KeyH' }), 'Ctrl+Alt+H');
+  assert.equal(h.formatCombo({ ctrl: false, alt: false, shift: true, meta: true, code: 'ArrowLeft' }), 'Shift+Meta+Left');
+  for (const text of ['Alt+Shift+D', 'Ctrl+Alt+Shift+Meta+F12', 'Ctrl+\\','Alt+`', 'Ctrl+Num0', 'Meta+Space']) {
+    assert.equal(h.formatCombo(h.parseCombo(text)), text);
+  }
+  assert.equal(h.formatCombo(h.parseCombo('Shift+Ctrl+X')), 'Ctrl+Shift+X');
+  assert.equal(h.formatCombo(null), '');
+  assert.equal(h.formatCombo({ ctrl: true, code: 'ShiftLeft' }), '');
+});
+
+test('comboFromEvent: bare modifiers and unnamed keys give null', () => {
+  assert.equal(h.comboFromEvent(ev('ControlLeft', { ctrl: true })), null);
+  assert.equal(h.comboFromEvent(ev('Escape')), null);
+  assert.deepEqual(h.comboFromEvent(ev('KeyD', { alt: true, shift: true })), h.parseCombo('Alt+Shift+D'));
+});
+
+test('matchesCombo: by code and exact modifiers, whatever the layout says the key is', () => {
+  const c = h.parseCombo('Ctrl+Alt+H');
+  assert.equal(h.matchesCombo(ev('KeyH', { ctrl: true, alt: true }), c), true);
+  // Dvorak or AZERTY: event.key differs, event.code is what was pressed
+  assert.equal(h.matchesCombo({ ...ev('KeyH', { ctrl: true, alt: true }), key: 'd' }, c), true);
+  assert.equal(h.matchesCombo(ev('KeyJ', { ctrl: true, alt: true }), c), false);
+  assert.equal(h.matchesCombo(ev('KeyH', { ctrl: true }), c), false, 'a missing modifier');
+  assert.equal(h.matchesCombo(ev('KeyH', { ctrl: true, alt: true, shift: true }), c), false, 'an extra modifier');
+  assert.equal(h.matchesCombo(ev('KeyH', { ctrl: true, alt: true }), null), false, 'disabled');
+});
+
+test('validateCombo: modifiers required except F keys, browser shortcuts refused', () => {
+  const v = (t) => h.validateCombo(h.parseCombo(t));
+  assert.equal(v('Ctrl+Alt+H').ok, true);
+  assert.equal(v('Alt+Shift+D').ok, true);
+  assert.equal(v('Meta+K').ok, true);
+  assert.equal(v('F8').ok, true);
+  assert.equal(v('Shift+F8').ok, true);
+  assert.match(v('H').error, /Ctrl, Alt or Meta/);
+  assert.equal(v('Shift+H').ok, false, 'Shift alone types a capital');
+  assert.equal(v('Space').ok, false);
+  for (const t of ['Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+Q', 'Ctrl+L', 'Ctrl+R', 'Ctrl+Shift+T', 'Ctrl+Shift+N', 'F5', 'F12']) {
+    const r = v(t);
+    assert.equal(r.ok, false, t);
+    assert.match(r.error, /browser shortcut/, t);
+  }
+  assert.equal(v('Ctrl+Shift+R').ok, true, 'not on the list');
+  assert.equal(h.validateCombo(null).ok, true, 'none disables it');
+  assert.equal(h.validateCombo('').ok, true);
+  assert.equal(h.validateCombo({ ctrl: true, code: 'Escape' }).ok, false);
+});
+
+test('hotkeyAllowedIn: typing fields only for combos with Ctrl, Alt or Meta', () => {
+  const input = { tagName: 'INPUT' };
+  const area = { tagName: 'textarea' };
+  const select = { tagName: 'SELECT' };
+  const rich = { tagName: 'DIV', isContentEditable: true };
+  const page = { tagName: 'BODY' };
+  for (const el of [input, area, select, rich]) {
+    assert.equal(h.isEditable(el), true);
+    assert.equal(h.hotkeyAllowedIn(el, h.parseCombo('Shift+F8')), false);
+    assert.equal(h.hotkeyAllowedIn(el, h.parseCombo('F8')), false);
+    assert.equal(h.hotkeyAllowedIn(el, h.parseCombo('Ctrl+H')), true);
+    assert.equal(h.hotkeyAllowedIn(el, h.parseCombo('Alt+Shift+D')), true);
+    assert.equal(h.hotkeyAllowedIn(el, h.parseCombo('Meta+K')), true);
+  }
+  assert.equal(h.isEditable(page), false);
+  assert.equal(h.hotkeyAllowedIn(page, h.parseCombo('F8')), true);
+  assert.equal(h.hotkeyAllowedIn(null, h.parseCombo('F8')), true);
+});
+
+test('settings: hotkey defaults to Alt+Shift+D, "" turns it off, junk falls back', () => {
+  assert.equal(h.DEFAULTS.hotkey, 'Alt+Shift+D');
+  assert.equal(h.withDefaults(null).hotkey, 'Alt+Shift+D');
+  assert.equal(h.withDefaults({ server: 'https://h.example', token: 't' }).hotkey, 'Alt+Shift+D', 'settings saved by 0.1.0');
+  assert.equal(h.withDefaults({ hotkey: '' }).hotkey, '');
+  assert.equal(h.withDefaults({ hotkey: '  ' }).hotkey, '');
+  assert.equal(h.withDefaults({ hotkey: 'shift+ctrl+h' }).hotkey, 'Ctrl+Shift+H');
+  assert.equal(h.withDefaults({ hotkey: 'Ctrl+W' }).hotkey, 'Alt+Shift+D');
+  assert.equal(h.withDefaults({ hotkey: 'nonsense' }).hotkey, 'Alt+Shift+D');
+});
+
+test('the @version was bumped past 0.1.0', () => {
+  assert.match(readFileSync(file, 'utf8'), /@version\s+0\.2\.0/);
 });
