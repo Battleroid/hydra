@@ -1,0 +1,66 @@
+{{/* Settings: API tokens, the userscript and system info, in the kit SettingsPage layout. */}}
+{{define "content"}}{{$d := .Data}}
+<section class="app-page">
+  {{template "page.head" (dict "title" "Settings")}}
+  <div class="pb-settings">
+    <ul class="pb-settings__nav" data-section-nav>
+      <li><a href="#tokens">API tokens</a></li>
+      <li><a href="#userscript">Userscript</a></li>
+      <li><a href="#system">System</a></li>
+    </ul>
+    <div class="pb-settings__main">
+      <section id="tokens">
+        <h2>API tokens</h2>
+        <p>Clients such as the userscript send a token as <span class="pb-code-inline">Authorization: Bearer</span>. A token is shown once, when you create it.</p>
+        {{with $d.NewToken}}<div class="app-stack app-newtoken">
+          {{template "pb.notice" (dict "status" "ok" "title" "Copy your new token now" "body" "You will not be able to see it again.")}}
+          {{template "pb.copy" (dict "label" (print "token · " $d.NewName) "value" . "id" "new-token" "private" true "icon" "key")}}
+        </div>{{end}}
+        {{with $d.Error}}{{template "pb.notice" (dict "status" "down" "title" .)}}{{end}}
+        <div class="pb-fieldset">
+          {{if $d.Tokens}}<div class="pb-tablescroll"><table class="pb-table">
+            <thead><tr><th>Name</th><th class="app-hide-sm">Created</th><th class="app-hide-sm">Last used</th><th class="pb-cell-actions"><span class="pb-sr">Actions</span></th></tr></thead>
+            <tbody>{{range $d.Tokens}}<tr>
+              <td><span class="pb-table__name">{{.Name}}</span> <span class="pb-mono app-sub">{{.Prefix}}…</span>{{if .FromEnv}} <span class="pb-badge" data-status="info"><span class="pb-icon" aria-hidden="true"></span>from environment</span>{{end}}</td>
+              <td class="pb-mono app-nowrap app-hide-sm">{{template "pb.time" .CreatedAt}}</td>
+              <td class="pb-mono app-nowrap app-hide-sm">{{if .LastUsed}}{{template "pb.time" .LastUsed}}{{else}}never{{end}}</td>
+              <td class="pb-cell-actions">{{if .FromEnv}}<span class="app-sub">set in HYDRA_API_TOKENS</span>{{else}}{{template "confirm" (dict "label" "Revoke" "title" (print "Revoke " .Name "?") "body" "Anything using this token can no longer connect. This cannot be undone." "action" "Revoke token" "post" (print "/settings/tokens/" .ID "/revoke"))}}{{end}}</td>
+            </tr>{{end}}</tbody></table></div>
+          {{else}}{{template "page.empty" (dict "icon" "key" "title" "No tokens yet" "body" "Create one for the userscript or a script of your own." "compact" true)}}{{end}}
+          <form class="pb-fieldset__foot app-tokenform" method="post" action="/settings/tokens">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            {{template "pb.field" (dict "label" "name" "name" "name" "placeholder" "laptop userscript" "required" true "maxlength" "80" "id" "token-name")}}
+            <button type="submit" class="pb-btn pb-btn--primary">{{template "pb.icon" "plus"}}Create token</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="userscript">
+        <h2>Userscript</h2>
+        <p>Adds a button to video pages that sends the page, and the media the page loaded, to this server.</p>
+        <ol class="app-steps">
+          <li>Install a userscript manager such as Violentmonkey or Tampermonkey.</li>
+          <li>Open <a class="pb-link pb-mono" href="{{$d.UserscriptURL}}">{{$d.UserscriptURL}}</a> and confirm the install.</li>
+          <li>Paste an API token from above when the script asks for one.</li>
+        </ol>
+        <p><a class="pb-btn pb-btn--primary" href="{{$d.UserscriptURL}}">{{template "pb.icon" "download"}}Install userscript</a></p>
+      </section>
+
+      <section id="system">
+        <h2>System</h2>
+        <dl class="pb-dl">
+          <div><dt>version</dt><dd class="pb-mono">{{or $d.Info.Version "—"}}</dd></div>
+          <div><dt>ffmpeg</dt><dd>{{if $d.Info.FFmpeg}}<span class="pb-mono">{{$d.Info.FFmpeg}}</span>{{else}}{{template "pb.status" (dict "status" "down" "text" "missing")}}{{end}}</dd></div>
+          <div><dt>yt-dlp</dt><dd>{{if $d.Info.YtDlp}}<span class="pb-mono">{{$d.Info.YtDlp}}</span>{{else}}{{template "pb.status" (dict "status" "warn" "text" "not installed")}}{{end}}</dd></div>
+          <div><dt>browser</dt><dd>{{if eq $d.Info.Browser "connected"}}{{template "pb.status" (dict "status" "ok" "text" "connected")}}{{else if $d.Info.Browser}}{{template "pb.status" (dict "status" "down" "text" $d.Info.Browser)}}{{else}}{{template "pb.status" (dict "status" "unknown" "text" "not configured")}}{{end}}</dd></div>
+          <div><dt>proxy</dt><dd class="pb-mono">{{or $d.Info.Proxy "none"}}</dd></div>
+          <div><dt>library</dt><dd class="pb-mono">{{or $d.Info.LibraryRoot "—"}}</dd></div>
+          <div><dt>concurrency</dt><dd class="pb-mono">{{$d.Info.Concurrency}} total · {{$d.Info.PerHost}} per host</dd></div>
+          <div><dt>public url</dt><dd class="pb-mono">{{or $d.Info.PublicURL "not set"}}</dd></div>
+          <div><dt>sign-in</dt><dd>{{if $d.Open}}{{template "pb.status" (dict "status" "warn" "text" "open, no password set")}}{{else}}<span class="pb-mono">admin password</span>{{end}}</dd></div>
+        </dl>
+      </section>
+    </div>
+  </div>
+</section>
+{{end}}

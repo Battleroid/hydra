@@ -1,0 +1,137 @@
+{{/*
+The queue: stat tiles, library storage, the add dialog, the filter box and the
+jobs table. "content" is the page; "jobs.results" is what htmx swaps when the
+filter or the page changes; "jobs.row" is one row (the SSE client swaps rows
+with it); "queue.stats" is the tiles and the storage bar.
+*/}}
+{{define "content"}}{{$d := .Data}}
+<section class="app-page" data-queue>
+  {{template "page.head" (dict "title" "Queue" "actions" (list (dict "label" "Add downloads" "icon" "plus" "dialog" "add-dialog" "primary" true)))}}
+
+  {{template "queue.stats" $d.Stats}}
+
+  <div class="pb-tablewrap" data-bulkscope>
+    <form class="app-filter" id="jobs-filter" action="/" method="get" role="search"
+      hx-get="/" hx-target="#jobs-results" hx-push-url="true" hx-trigger="submit" hx-sync="this:replace">
+      <div class="pb-toolbar">
+        <div class="pb-qf app-grow" data-qf data-value="{{$d.Q}}">
+          <div class="pb-qf__box">{{template "pb.icon" "filter"}}<input placeholder="status:failed host:example.com words" aria-label="Filter downloads" autocomplete="off" spellcheck="false"></div>
+          <ul class="pb-qf__menu" hidden></ul>
+          <script type="application/json">{{$d.Schema}}</script>
+        </div>
+        <input type="hidden" name="q" value="{{$d.Q}}" data-qf-value>
+        <label class="pb-choice app-hidden-toggle"><input type="checkbox" class="pb-switch" name="hidden" value="1"{{if $d.ShowHidden}} checked{{end}} data-hidden-toggle>Hidden</label>
+        <noscript><button class="pb-btn pb-btn--sm" type="submit">Apply</button></noscript>
+      </div>
+    </form>
+
+    <div id="jobs-results" aria-live="polite">{{template "jobs.results" $d}}</div>
+
+    <div class="pb-bulkbar" role="region" aria-label="Bulk actions" data-bulkbar hidden>
+      <span class="pb-bulkbar__count" data-selcount aria-live="polite">none selected</span>
+      <span class="pb-bulkbar__sep"></span>
+      <button class="pb-btn pb-btn--sm" type="button" data-bulk="retry">{{template "pb.icon" "refresh"}}Retry</button>
+      <button class="pb-btn pb-btn--sm" type="button" data-bulk="pause">{{template "pb.icon" "pause"}}Pause</button>
+      <button class="pb-btn pb-btn--sm" type="button" data-bulk="resume">{{template "pb.icon" "play"}}Resume</button>
+      <button class="pb-btn pb-btn--sm" type="button" data-bulk="cancel" data-confirm-title="Cancel the selected downloads?" data-confirm-body="Running downloads stop. You can retry them later." data-confirm-label="Cancel downloads">{{template "pb.icon" "close"}}Cancel</button>
+      <button class="pb-btn pb-btn--sm" type="button" data-bulk="hide">{{template "pb.icon" "eye-off"}}Hide</button>
+      <button class="pb-btn pb-btn--sm pb-btn--danger" type="button" data-bulk="delete" data-confirm-title="Delete the selected downloads?" data-confirm-body="They leave the queue. Files already in the library stay where they are." data-confirm-label="Delete from queue" data-confirm-danger>{{template "pb.icon" "trash"}}Delete</button>
+      <button class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" type="button" data-select-none aria-label="Clear selection" title="Clear selection">{{template "pb.icon" "close"}}</button>
+    </div>
+  </div>
+
+  <dialog class="pb-dialog" id="add-dialog" aria-labelledby="add-dialog-title">
+    <form method="post" action="/jobs">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      {{template "dialog.head" (dict "title" "Add downloads" "sub" "Paste page URLs, one per line. Hydra finds the video." "id" "add-dialog-title")}}
+      <div class="pb-dialog__body app-stack">
+        <label class="pb-field"><span class="pb-field__label">page urls</span>
+          <span class="pb-input"><textarea name="urls" rows="5" required autofocus placeholder="https://example.com/watch/42" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no"></textarea></span></label>
+        {{template "pb.field" (dict "label" "max height" "name" "maxHeight" "type" "number" "inputmode" "numeric" "placeholder" "best available" "help" "Optional. 720 picks the best stream of at most 720p." "affix" "px")}}
+      </div>
+      {{template "dialog.foot" (dict "label" "Add to queue")}}
+    </form>
+  </dialog>
+</section>
+{{end}}
+
+{{/* The tiles and the storage bar. Call with a statsData. */}}
+{{define "queue.stats"}}<div class="app-stats" id="queue-stats">
+  <div class="pb-tiles app-tiles">
+    <div class="pb-tile"><span class="pb-tile__label">queued</span><span class="pb-tile__value" data-stat="queued">{{.Stats.Queued}}</span></div>
+    <div class="pb-tile pb-tile--accent"><span class="pb-tile__label">active</span><span class="pb-tile__value" data-stat="active">{{.Stats.Active}}</span><span class="pb-tile__delta">{{rate .Stats.SpeedBps}}</span></div>
+    <div class="pb-tile"><span class="pb-tile__label">done</span><span class="pb-tile__value" data-stat="done">{{.Stats.Done}}</span><span class="pb-tile__delta">{{bytes .Stats.BytesToday}} today</span></div>
+    <div class="pb-tile{{if .Stats.Failed}} pb-tile--red{{end}}"><span class="pb-tile__label">failed</span><span class="pb-tile__value" data-stat="failed">{{.Stats.Failed}}</span></div>
+  </div>
+  {{if not .UsageErr}}{{if gt .Total 0}}<div class="pb-storage app-storage" data-storage>
+    <div class="pb-storage__head"><span class="pb-storage__name">library</span>{{if .UsageSeverity}}<span class="pb-badge" data-status="{{.UsageSeverity}}"><span class="pb-icon" aria-hidden="true"></span>{{pct .UsedPct}}% full</span>{{end}}<span class="pb-storage__total"><b>{{bytes .Used}}</b> used · {{bytes .Free}} free</span></div>
+    <div class="pb-storage__bar" role="img" aria-label="Library volume: {{bytes .Used}} used, {{bytes .Free}} free">
+      <span data-key="used" data-vars="--w:{{printf "%.1f" .UsedPct}}%;--c:var(--chart-1)"></span>
+    </div>
+  </div>{{end}}{{end}}
+</div>{{end}}
+
+{{/* What #jobs-results holds: the notes, the table, its footer. Call with a queueData. */}}
+{{define "jobs.results"}}{{$d := .}}
+<div hidden data-results data-total="{{$d.Total}}" data-page="{{$d.Page}}"></div>
+{{range $d.Notes}}{{template "pb.notice" (dict "status" "warn" "title" .)}}{{end}}
+{{if and (not $d.Rows) (not $d.Filtered)}}
+{{template "page.empty" (dict "icon" "download" "title" "Nothing in the queue" "body" "Add a page URL here, or send one from the userscript." "action" (dict "label" "Add downloads" "icon" "plus" "dialog" "add-dialog"))}}
+{{else}}
+<div class="pb-tablescroll">
+  <table class="pb-table pb-table--compact app-jobs">
+    <thead><tr>
+      <th class="pb-cell-check"><input type="checkbox" class="pb-check" aria-label="Select all on this page" data-check-all></th>
+      <th>Title</th><th class="app-hide-lg">Host</th><th>Status</th><th class="app-hide-xs">Progress</th><th class="app-hide-lg">Destination</th><th class="app-hide-sm">Added</th>
+      <th class="pb-cell-actions"><span class="pb-sr">Actions</span></th>
+    </tr></thead>
+    <tbody>
+      {{range $d.Rows}}{{template "jobs.row" .}}{{else}}
+      {{template "page.emptyrow" (dict "cols" 8 "icon" "search" "title" "No downloads match" "body" "Clear the filter to see everything.")}}
+      {{end}}
+    </tbody>
+  </table>
+</div>
+<div hx-boost="true" hx-target="#jobs-results" hx-push-url="true">{{template "table.foot" (dict "total" $d.Total "one" "download" "many" "downloads" "from" $d.From "to" $d.To "page" $d.Page "pages" $d.Pages "href" $d.PagerHref)}}</div>
+{{end}}
+{{end}}
+
+{{/* One table row. Call with a jobRow. */}}
+{{define "jobs.row"}}<tr data-row data-id="{{.ID}}" data-status="{{.Status}}"{{if .Hidden}} class="app-row-muted"{{end}}>
+  <td class="pb-cell-check"><input type="checkbox" class="pb-check" value="{{.ID}}" aria-label="Select {{.Title}}" data-check></td>
+  <td class="app-cell-fill"><a class="pb-link pb-link--quiet pb-table__name pb-truncate" href="/jobs/{{.ID}}" title="{{.Title}}">{{.Title}}</a>
+    <span class="pb-mono app-sub app-show-lg pb-truncate" title="{{.DestPath}}">{{.Host}}{{with .DestPath}} · {{.}}{{end}}</span>
+    {{if .Error}}<span class="app-sub app-err pb-truncate" title="{{.Error}}">{{.Error}}</span>{{end}}
+    <span class="app-show-xs">{{template "jobs.progress" .}}</span></td>
+  <td class="pb-mono app-nowrap app-hide-lg">{{.Host}}</td>
+  <td class="app-nowrap" data-col="status">{{template "pb.badge" (dict "status" .Tone "text" .StatusWord)}}{{if .Hidden}} <span class="pb-mono app-sub">hidden</span>{{end}}</td>
+  <td class="app-hide-xs app-prog-cell">{{template "jobs.progress" .}}</td>
+  <td class="pb-mono app-hide-lg app-dest"><span class="pb-truncate" title="{{.DestPath}}">{{or .DestPath "—"}}</span></td>
+  <td class="pb-mono app-nowrap app-hide-sm">{{template "pb.time" .CreatedAt}}</td>
+  <td class="pb-cell-actions">{{template "jobs.actions" .}}</td>
+</tr>{{end}}
+
+{{/* The progress bar with its numbers, or the final size / nothing. The SSE client updates the data-prog-* parts in place. */}}
+{{define "jobs.progress"}}{{if or .Active (and .CanResume (gt .Progress.Percent 0.0))}}<div class="app-prog" data-prog>
+  <progress class="pb-progressbar" max="100"{{if or (gt .Progress.Percent 0.0) (ne (print .Status) "resolving")}} value="{{pct .Percent}}"{{end}} data-prog-bar aria-label="Progress">{{pct .Percent}}%</progress>
+  <span class="pb-mono app-prog__meta"><span data-prog-pct>{{pct .Percent}}%</span>{{if .Active}} · <span data-prog-speed>{{rate .Progress.SpeedBps}}</span> · <span data-prog-eta>{{if gt .Progress.ETASeconds 0.0}}{{duration .Progress.ETASeconds}} left{{else}}{{.Progress.Stage}}{{end}}</span>{{end}}</span>
+</div>{{else if .Size}}<span class="pb-mono app-sub">{{bytes .Size}}</span>{{else}}<span class="app-sub">—</span>{{end}}{{end}}
+
+{{/* A row's actions: the likeliest one inline, the rest in the menu. Handled by js/queue.js (data-job-action). */}}
+{{define "jobs.actions"}}<div class="app-row-actions">
+  {{if .CanRetry}}<button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" data-job-action="retry" aria-label="Retry {{.Title}}" title="Retry">{{template "pb.icon" "refresh"}}</button>{{end}}
+  {{if .CanPause}}<button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" data-job-action="pause" aria-label="Pause {{.Title}}" title="Pause">{{template "pb.icon" "pause"}}</button>{{end}}
+  {{if .CanResume}}<button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" data-job-action="resume" aria-label="Resume {{.Title}}" title="Resume">{{template "pb.icon" "play"}}</button>{{end}}
+  <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" popovertarget="menu-{{.ID}}" aria-haspopup="menu" aria-label="Actions for {{.Title}}">{{template "pb.icon" "more"}}</button>
+  <div class="pb-menu app-menu" role="menu" id="menu-{{.ID}}" popover data-align="end" aria-label="Actions for {{.Title}}">
+    <a class="pb-menu__item" role="menuitem" href="/jobs/{{.ID}}">{{template "pb.icon" "list"}}Details</a>
+    {{if .PageURL}}<a class="pb-menu__item" role="menuitem" href="{{.PageURL}}" target="_blank" rel="noopener noreferrer">{{template "pb.icon" "link-external"}}Open source page</a>{{end}}
+    {{if .HasFile}}<a class="pb-menu__item" role="menuitem" href="/library/raw/{{pathesc .DestPath}}">{{template "pb.icon" "play"}}Open file</a>{{end}}
+    {{if .CanCancel}}<button type="button" class="pb-menu__item" role="menuitem" data-job-action="cancel" data-confirm-title="Cancel this download?" data-confirm-body="It stops now. You can retry it later." data-confirm-label="Cancel download">{{template "pb.icon" "close"}}Cancel</button>{{end}}
+    {{if .Hidden}}<button type="button" class="pb-menu__item" role="menuitem" data-job-action="unhide">{{template "pb.icon" "eye"}}Unhide</button>
+    {{else}}<button type="button" class="pb-menu__item" role="menuitem" data-job-action="hide">{{template "pb.icon" "eye-off"}}Hide</button>{{end}}
+    <hr class="pb-menu__sep">
+    <button type="button" class="pb-menu__item pb-menu__item--danger" role="menuitem" data-job-action="delete" data-confirm-title="Delete from the queue?" data-confirm-body="The job and its log are removed. The file in the library, if any, stays." data-confirm-label="Delete from queue" data-confirm-danger>{{template "pb.icon" "trash"}}Delete</button>
+    {{if .HasFile}}<button type="button" class="pb-menu__item pb-menu__item--danger" role="menuitem" data-job-action="delete-file" data-confirm-title="Delete the job and its file?" data-confirm-body="The file is removed from the library too. This cannot be undone." data-confirm-label="Delete job and file" data-confirm-text="delete" data-confirm-danger>{{template "pb.icon" "trash"}}Delete with file</button>{{end}}
+  </div>
+</div>{{end}}

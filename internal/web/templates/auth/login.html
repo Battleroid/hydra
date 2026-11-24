@@ -1,0 +1,12 @@
+{{define "content"}}{{$d := .Data}}
+<form class="pb-auth__card" method="post" action="/login">
+  <div class="pb-auth__brand pb-auth__brand--stack">{{template "layout.logo"}}<span class="pb-auth__name">{{.Site.Name}}</span></div>
+  <h1 class="pb-auth__title">Sign in</h1>
+  <p class="pb-auth__sub">Enter the admin password to manage downloads.</p>
+  {{with $d.Error}}{{template "pb.notice" (dict "status" "down" "title" .)}}{{end}}
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  <input type="hidden" name="next" value="{{$d.Next}}">
+  {{template "pb.password" (dict "label" "Password" "name" "password" "autocomplete" "current-password" "required" true "autofocus" true "private" true)}}
+  <button type="submit" class="pb-btn pb-btn--primary pb-btn--block">Sign in</button>
+</form>
+{{end}}
