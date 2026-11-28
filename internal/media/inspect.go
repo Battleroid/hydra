@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Manifest summarises a manifest for ranking, without downloading anything.

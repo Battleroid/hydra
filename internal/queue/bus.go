@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 // broker fans events out to subscribers. Publishing never blocks: a

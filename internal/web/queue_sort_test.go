@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // seedSorted adds jobs that order differently by title, host, size and age.

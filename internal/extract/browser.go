@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // The browser stage is split in two so the selection logic can be tested

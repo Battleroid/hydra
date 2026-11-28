@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // ThumbOptions describes an animated preview. Zero values take the defaults.

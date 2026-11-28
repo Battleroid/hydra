@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Every vendored file under static/vendor is the upstream's, byte for byte:

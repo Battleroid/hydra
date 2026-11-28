@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/proxypool/proxytest"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/proxypool/proxytest"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 func TestParseLineFormats(t *testing.T) {
@@ -724,5 +724,53 @@ func TestTLSBanSurvivesLateSuccessesAndCheckAll(t *testing.T) {
 	px.record(time.Now(), true, 0, 0, time.Millisecond, 0, "", true)
 	if px.tampered {
 		t.Fatal("a passing re-check by name should lift the ban")
+	}
+}
+
+// Raising the cap (or a Reload) refetches lists that were cut short, and
+// making room never evicts a proxy banned for TLS interception.
+func TestReloadAfterRaisingCapAndBansSurviveEviction(t *testing.T) {
+	const list = "https://list.test/a.txt"
+	p := healthyPool(t, 2, Options{PerProxy: 1, SourceInterval: time.Hour})
+	p.mu.Lock()
+	p.sources[list] = &source{url: list, lastFetch: time.Now()}
+	p.order = append(p.order, list)
+	for _, px := range p.proxies { // both come from the list; one is banned
+		px.source = list
+	}
+	for _, px := range p.proxies {
+		px.state, px.tampered, px.deadSince = StateDead, true, time.Now().Add(-48*time.Hour)
+		break
+	}
+	if p.makeRoom() {
+		p.mu.Unlock()
+		t.Fatal("makeRoom evicted a banned proxy")
+	}
+	p.mu.Unlock()
+	p.evict(context.Background(), time.Now())
+	p.mu.Lock()
+	banned := 0
+	for _, px := range p.proxies {
+		if px.tampered {
+			banned++
+		}
+	}
+	p.mu.Unlock()
+	if banned != 1 {
+		t.Fatal("evict dropped a banned proxy")
+	}
+
+	if err := p.RefreshSource("https://nope.test/list.txt"); err == nil {
+		t.Fatal("unknown list reloaded")
+	}
+	cur := p.live
+	cur.Max = p.live.Max + 1000
+	p.SetLive(cur)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for u, s := range p.sources {
+		if !s.force {
+			t.Fatalf("raising the cap did not reload %s", u)
+		}
 	}
 }

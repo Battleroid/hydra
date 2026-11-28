@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Sentinel errors. Resolve wraps them; compare with errors.Is.

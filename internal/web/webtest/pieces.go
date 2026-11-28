@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // PieceSource is a job's piece map (queue.PieceMaps).

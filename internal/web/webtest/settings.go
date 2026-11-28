@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Battleroid/hls-hydra/internal/settings"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/settings"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // Settings is the real settings manager in memory (nothing persists), with

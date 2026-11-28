@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Spec is everything a Job needs to produce one file.

@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/config"
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/proxypool/proxytest"
-	"github.com/Battleroid/hls-hydra/internal/queue"
-	"github.com/Battleroid/hls-hydra/internal/router"
-	"github.com/Battleroid/hls-hydra/internal/store"
-	"github.com/Battleroid/hls-hydra/internal/testsite"
+	"github.com/Battleroid/hydra/internal/config"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/proxypool/proxytest"
+	"github.com/Battleroid/hydra/internal/queue"
+	"github.com/Battleroid/hydra/internal/router"
+	"github.com/Battleroid/hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/testsite"
 )
 
 // These run the real pipeline through the real pool and four fake proxies

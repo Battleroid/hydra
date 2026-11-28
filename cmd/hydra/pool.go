@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/extract"
-	"github.com/Battleroid/hls-hydra/internal/media"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/queue"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/extract"
+	"github.com/Battleroid/hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/queue"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 /* --- proxy pool → queue and media ----------------------------------- */
@@ -303,4 +303,8 @@ func (a proxiesAdapter) AddSource(ctx context.Context, u string) error { return 
 
 func (a proxiesAdapter) RemoveSource(ctx context.Context, u string) error {
 	return a.p.RemoveSource(ctx, u)
+}
+
+func (a proxiesAdapter) ReloadSource(_ context.Context, u string) error {
+	return a.p.RefreshSource(u)
 }

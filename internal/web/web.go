@@ -1,4 +1,4 @@
-// Package web is the HTTP layer and web UI of hls-hydra: the login, the pages
+// Package web is the HTTP layer and web UI of hydra: the login, the pages
 // (queue, job detail, library, rules, settings), the JSON API under /api/v1,
 // and the Server-Sent Events stream that keeps the pages live.
 //

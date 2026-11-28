@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }

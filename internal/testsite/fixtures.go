@@ -28,7 +28,7 @@ var (
 // never sees a half-written cache.
 func fixtures() (string, error) {
 	fixOnce.Do(func() {
-		fixDir = filepath.Join(os.TempDir(), "hls-hydra-testsite-"+fixtureVersion)
+		fixDir = filepath.Join(os.TempDir(), "hydra-testsite-"+fixtureVersion)
 		if _, err := os.Stat(filepath.Join(fixDir, "done")); err == nil {
 			return
 		}
@@ -36,7 +36,7 @@ func fixtures() (string, error) {
 			fixErr = fmt.Errorf("ffmpeg not found: %w", err)
 			return
 		}
-		tmp, err := os.MkdirTemp(os.TempDir(), "hls-hydra-testsite-gen-")
+		tmp, err := os.MkdirTemp(os.TempDir(), "hydra-testsite-gen-")
 		if err != nil {
 			fixErr = err
 			return

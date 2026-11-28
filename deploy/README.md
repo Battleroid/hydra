@@ -1,4 +1,4 @@
-# Deploying hls-hydra
+# Deploying hydra
 
 `compose.yml` runs hydra behind Caddy, which terminates TLS. Only Caddy publishes ports (80, 443); hydra and the optional Chrome sidecar are reachable only on the compose network (`172.31.251.0/24`).
 
@@ -111,4 +111,4 @@ The pool is off by default. Nothing is fetched, and no download uses it, until y
 docker compose pull && docker compose up -d
 ```
 
-Pin a release with `HYDRA_TAG=v0.1.0` in `.env`. To build the image from a checkout instead: `make image IMAGE=ghcr.io/battleroid/hls-hydra:local` and set `HYDRA_TAG=local`.
+Pin a release with `HYDRA_TAG=v0.1.0` in `.env`. To build the image from a checkout instead: `make image IMAGE=ghcr.io/battleroid/hydra:local` and set `HYDRA_TAG=local`.

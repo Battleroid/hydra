@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"sync"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Found is a media URL a stage or site resolver discovered. It is only a

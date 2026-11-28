@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 const parallelThreshold = 8 << 20 // only split files worth splitting

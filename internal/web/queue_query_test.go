@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 // The parser tests read the clock as Tuesday 24 Nov 2026, 15:30 UTC.

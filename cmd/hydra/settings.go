@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/settings"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/settings"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 /* --- runtime settings → pool and web --------------------------------- */

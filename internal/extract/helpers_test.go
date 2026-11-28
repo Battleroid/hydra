@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/testsite"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/testsite"
 )
 
 // newX builds an Extractor for tests: yt-dlp and the browser are off unless

@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 /* ------------------------------------------------------------------ */

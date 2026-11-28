@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 var jsonBlock = regexp.MustCompile(`(?s)<script type="application/json">(.*?)</script>`)

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // DefaultText is the rule file used when none exists yet: everything goes to

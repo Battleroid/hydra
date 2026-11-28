@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 /* --- free lists ------------------------------------------------------- */
@@ -181,13 +181,38 @@ func (p *Pool) RemoveSource(ctx context.Context, raw string) error {
 	return errors.Join(p.o.Store.DeleteProxySource(ctx, u), p.o.Store.DeleteProxies(ctx, ids))
 }
 
-// Refresh fetches every list at the next tick.
+// Refresh fetches every list now (at the next tick, which it brings forward).
 func (p *Pool) Refresh() {
 	p.mu.Lock()
 	for _, s := range p.sources {
 		s.force = true
 	}
+	p.signal() // under p.mu, like every caller
 	p.mu.Unlock()
+}
+
+// RefreshSource fetches one list now, so proxies it could not add earlier
+// (the pool was full, say, before its cap was raised) get another chance.
+// An empty url refreshes every list.
+func (p *Pool) RefreshSource(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		p.Refresh()
+		return nil
+	}
+	u, _, err := ParseSource(raw)
+	if err != nil {
+		u = strings.TrimSpace(raw)
+	}
+	p.mu.Lock()
+	s := p.sources[u]
+	if s == nil {
+		p.mu.Unlock()
+		return fmt.Errorf("%w: no such list", core.ErrNotFound)
+	}
+	s.force = true
+	p.signal()
+	p.mu.Unlock()
+	return nil
 }
 
 /* --- proxies.txt ------------------------------------------------------ */

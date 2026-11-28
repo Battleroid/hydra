@@ -1,11 +1,11 @@
-# hls-hydra behind Caddy. Settings come from .env (copy .env.example). Walkthrough: README.md.
+# hydra behind Caddy. Settings come from .env (copy .env.example). Walkthrough: README.md.
 # Only Caddy publishes ports. Start with: docker compose up -d
 # With the headless-Chrome sidecar: docker compose --profile browser up -d (and set HYDRA_BROWSER_URL, see .env.example).
 name: hydra
 
 services:
   hydra:
-    image: ghcr.io/battleroid/hls-hydra:${HYDRA_TAG:-latest}
+    image: ghcr.io/battleroid/hydra:${HYDRA_TAG:-latest}
     restart: unless-stopped
     user: "${PUID:-10001}:${PGID:-10001}"
     env_file: .env

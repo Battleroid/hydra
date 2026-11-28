@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/media"
 )
 
 // Health checks. Each check fetches Options.CheckURL, an HTTPS URL, through

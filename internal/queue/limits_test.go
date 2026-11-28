@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // gate is a downloader whose jobs run until released, counting how many run.

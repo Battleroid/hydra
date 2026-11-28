@@ -3,7 +3,7 @@ DEV_IMAGE  := hydra-dev:$(shell sha256sum docker/dev.Dockerfile | cut -c1-12)
 NODE_IMAGE := node:24.22.3-alpine3.24
 CACHE      ?= $(HOME)/.cache/hydra
 TAG        ?= dev
-IMAGE      ?= hls-hydra:$(TAG)
+IMAGE      ?= hydra:$(TAG)
 PKG        ?= ./...
 ARGS       ?=
 
@@ -46,7 +46,7 @@ tidy: dev-image ## go mod tidy
 build: dev-image ## build binaries into bin/
 	$(DOCKER_RUN) -e CGO_ENABLED=0 $(DEV_IMAGE) go build -trimpath -o bin/ ./cmd/...
 
-image: ## build the runtime image (IMAGE=hls-hydra:dev)
+image: ## build the runtime image (IMAGE=hydra:dev)
 	docker build -q --build-arg VERSION=$(shell git describe --always --dirty 2>/dev/null || echo dev) -t $(IMAGE) . >/dev/null
 
 clean: ## remove build output

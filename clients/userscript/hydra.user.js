@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Hydra
-// @namespace    https://github.com/Battleroid/hls-hydra
+// @namespace    https://github.com/Battleroid/hydra
 // @version      0.2.0
-// @description  Send the current page's video to your hls-hydra server.
+// @description  Send the current page's video to your hydra server.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue

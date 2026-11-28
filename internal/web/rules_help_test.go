@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Battleroid/hls-hydra/internal/router"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/router"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // The Rules page documents what the router accepts. These tests read the

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 var sortBase = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

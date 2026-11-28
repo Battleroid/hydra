@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // fakeProxies records every call and serves a fixed pool.
@@ -27,6 +27,7 @@ type fakeProxies struct {
 	checked  [][]string
 	srcAdded []string
 	srcGone  []string
+	reloaded []string
 }
 
 func newFakeProxies() *fakeProxies {
@@ -397,4 +398,57 @@ func TestProxiesRowDetails(t *testing.T) {
 	mustContain(t, "dir", body, `name="dir" value="desc"`, `<option value="latency" selected>`)
 	_, body = e.get("/proxies?sort=latency", nil)
 	mustNotContain(t, "natural dir", body, `name="dir"`)
+}
+
+func (f *fakeProxies) ReloadSource(_ context.Context, u string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u != "" && !slices.ContainsFunc(f.sources, func(s web.ProxySource) bool { return s.URL == u }) {
+		return fmt.Errorf("%w: no such list", core.ErrNotFound)
+	}
+	f.reloaded = append(f.reloaded, u)
+	return nil
+}
+
+// A list cut short by the pool cap can be fetched again on demand: one list,
+// or every list, from the page and from the API.
+func TestProxiesReloadLists(t *testing.T) {
+	e, fp := proxyEnv(t)
+	e.login()
+	_, body := e.get("/proxies?tab=lists", nil)
+	mustContain(t, "lists tab", body, `action="/proxies/sources/reload"`, "Reload all lists", `value="https://lists.test/http.txt"`)
+
+	res, _ := e.post("/proxies/sources/reload", url.Values{"url": {"https://lists.test/http.txt"}, "back": {"/proxies?tab=lists"}}, nil)
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/proxies?tab=lists" {
+		t.Fatalf("reload one: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	e.post("/proxies/sources/reload", url.Values{}, nil)
+	res, _ = e.post("/proxies/sources/reload", url.Values{"url": {"https://nope.test/x.txt"}}, nil)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("unknown list: %d", res.StatusCode)
+	}
+	fp.mu.Lock()
+	got := slices.Clone(fp.reloaded)
+	fp.mu.Unlock()
+	if !slices.Equal(got, []string{"https://lists.test/http.txt", ""}) {
+		t.Fatalf("reloaded %q", got)
+	}
+}
+
+func TestAPIProxiesReloadLists(t *testing.T) {
+	e, fp := proxyEnv(t)
+	if res, body := e.api("POST", "/api/v1/proxies/sources:reload?url=https://lists.test/http.txt", "", nil); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("reload one: %d %s", res.StatusCode, body)
+	}
+	if res, _ := e.api("POST", "/api/v1/proxies/sources:reload", "", nil); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("reload all: %d", res.StatusCode)
+	}
+	if res, _ := e.api("POST", "/api/v1/proxies/sources:reload?url=https://nope.test/x", "", nil); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown list: %d", res.StatusCode)
+	}
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	if len(fp.reloaded) != 2 {
+		t.Fatalf("reloaded %q", fp.reloaded)
+	}
 }

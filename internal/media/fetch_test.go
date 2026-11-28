@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Bug 1: relative URIs resolve against the URL the playlist was finally

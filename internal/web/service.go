@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // The web layer talks to the rest of the app only through these interfaces,
@@ -223,6 +223,10 @@ type Proxies interface {
 	// RemoveSource drops a list and the proxies only it supplied. Unknown is
 	// core.ErrNotFound; one set in HYDRA_POOL_SOURCES is core.ErrInvalid.
 	RemoveSource(ctx context.Context, url string) error
+	// ReloadSource fetches a list again now (all lists when url is ""), so
+	// proxies it could not add before, the pool being full say, get another
+	// chance. Unknown is core.ErrNotFound.
+	ReloadSource(ctx context.Context, url string) error
 }
 
 // Settings are the runtime settings behind the settings page and

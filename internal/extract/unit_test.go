@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 func TestSiteOf(t *testing.T) {
 	for host, want := range map[string]string{
 		"www.example.com":       "example.com",
-		"cdn.example.com":   "example.com",
+		"cdn.example.com":       "example.com",
 		"cdn.example.co.uk:443": "example.co.uk",
 		"127.0.0.1:8080":        "127.0.0.1",
 		"[::1]:80":              "::1",

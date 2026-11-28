@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // Proxies is an in-memory web.Proxies: a pool of mixed-state proxies with
@@ -19,6 +19,8 @@ type Proxies struct {
 	list    []web.ProxyInfo
 	sources []web.ProxySource
 	next    int
+
+	Reloaded []string // ReloadSource calls, "" for all lists
 }
 
 var proxyErrors = []string{
@@ -206,4 +208,21 @@ func (p *Proxies) RemoveSource(_ context.Context, u string) error {
 		}
 	}
 	return core.ErrNotFound
+}
+
+// ReloadSource records the reload; "" reloads every list.
+func (p *Proxies) ReloadSource(_ context.Context, u string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if u == "" {
+		p.Reloaded = append(p.Reloaded, "")
+		return nil
+	}
+	for _, s := range p.sources {
+		if s.URL == u {
+			p.Reloaded = append(p.Reloaded, u)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: no such list", core.ErrNotFound)
 }

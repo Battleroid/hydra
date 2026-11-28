@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/config"
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/media"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/testsite"
+	"github.com/Battleroid/hydra/internal/config"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/testsite"
 )
 
 // Direct-connection modes against the real pipeline: the fake site tells a

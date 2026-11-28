@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )

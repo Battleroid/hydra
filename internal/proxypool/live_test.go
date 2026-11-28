@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/proxypool/proxytest"
+	"github.com/Battleroid/hydra/internal/proxypool/proxytest"
 )
 
 func TestChooserMixAddsADirectSlot(t *testing.T) {

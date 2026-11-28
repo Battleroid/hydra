@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // The queue's query box: "status:failed -host:x.com added:7d size:>1g some words".

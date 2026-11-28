@@ -1,4 +1,4 @@
-// Command webdemo serves the hls-hydra web UI on fake data: jobs that move
+// Command webdemo serves the hydra web UI on fake data: jobs that move
 // through their states with live progress, a small library (with one real
 // playable clip when ffmpeg is on the path), rules, and tokens.
 //
@@ -21,10 +21,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/router"
-	"github.com/Battleroid/hls-hydra/internal/web"
-	"github.com/Battleroid/hls-hydra/internal/web/webtest"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/router"
+	"github.com/Battleroid/hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/web/webtest"
 )
 
 func main() {

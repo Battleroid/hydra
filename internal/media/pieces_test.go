@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/proxypool/proxytest"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/proxypool/proxytest"
 )
 
 // testChooser is a minimal ProxyChooser: least-loaded first, never the proxy

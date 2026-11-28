@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 var _ web.Rules = (*Engine)(nil)

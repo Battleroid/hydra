@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // TokenPrefix starts every token this server mints, so they are greppable in

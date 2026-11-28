@@ -28,8 +28,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 // Sources of a proxy that are not list URLs.
@@ -289,6 +289,13 @@ func (p *Pool) SetLive(l Live) {
 		p.live.PerProxy = l.PerProxy
 	}
 	if l.Max > 0 {
+		if l.Max > p.live.Max {
+			// Room for more: lists that were cut short by the old cap are
+			// fetched again now rather than at their next timer.
+			for _, s := range p.sources {
+				s.force = true
+			}
+		}
 		p.live.Max = l.Max
 	}
 	if l.CheckInterval > 0 {
@@ -401,11 +408,13 @@ func (p *Pool) add(entries []Entry, src string, now time.Time) AddResult {
 	return c
 }
 
-// makeRoom evicts the worst dead list proxy, if any. Caller holds p.mu.
+// makeRoom evicts the worst dead list proxy, if any. A proxy banned for TLS
+// interception is never evicted: its row is what keeps the ban. Caller holds
+// p.mu.
 func (p *Pool) makeRoom() bool {
 	var worst *proxy
 	for _, px := range p.proxies {
-		if px.state != StateDead || px.leases > 0 || px.source == SourceManual || px.source == SourceFile {
+		if px.state != StateDead || px.tampered || px.leases > 0 || px.source == SourceManual || px.source == SourceFile {
 			continue
 		}
 		if worst == nil || px.deadSince.Before(worst.deadSince) {
@@ -415,6 +424,8 @@ func (p *Pool) makeRoom() bool {
 	if worst == nil {
 		return false
 	}
+	// Kept out for a day so the list being added does not put it straight back.
+	p.tomb[worst.id] = p.o.Now().Add(24 * time.Hour)
 	p.dropLocked(worst.id)
 	return true
 }
@@ -435,7 +446,7 @@ func (p *Pool) evict(ctx context.Context, now time.Time) {
 	var ids []string
 	for id, px := range p.proxies {
 		if px.state == StateDead && px.leases == 0 && !px.deadSince.IsZero() && now.Sub(px.deadSince) >= deadEvictAfter &&
-			px.source != SourceManual && px.source != SourceFile {
+			px.source != SourceManual && px.source != SourceFile && !px.tampered { // a banned proxy's row is its ban
 			delete(p.proxies, id)
 			p.tomb[id] = now.Add(24 * time.Hour)
 			ids = append(ids, id)

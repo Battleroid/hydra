@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // bom is the UTF-8 byte order mark some servers put before text bodies.

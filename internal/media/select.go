@@ -3,7 +3,7 @@ package media
 import (
 	"sort"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Variant is one selectable track in a manifest. For DASH, URL holds the

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/web/webtest"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/web/webtest"
 )
 
 func TestJobPiecesEndpoints(t *testing.T) {

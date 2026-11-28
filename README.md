@@ -1,8 +1,8 @@
-# hls-hydra
+# hydra
 
 A self-hosted video download server, like Video DownloadHelper but running on your server. A userscript in your browser sends the page you are looking at; the server works out where the video really is, downloads it (HLS, DASH or a plain file, muxed with ffmpeg) and files it into a mounted media library by rules you write.
 
-It is a Go rewrite (`github.com/Battleroid/hls-hydra`, binary `hydra`).
+It is a Go rewrite (`github.com/Battleroid/hydra`, binary `hydra`).
 
 > **Status:** under construction. The userscript, the container image and the deployment in this repository are done; the server packages are being built in parallel. Sections below say which parts describe server behaviour that may not be wired up yet.
 
@@ -203,12 +203,12 @@ make help       # list targets
 make test       # go vet + go test -race, then the userscript tests (node --test)
 make test-js    # only test/js
 make lint       # golangci-lint
-make image      # build the runtime image as hls-hydra:dev
+make image      # build the runtime image as hydra:dev
 ```
 
 ```sh
 # from PowerShell
-wsl -d Ubuntu -- bash -lc 'cd /mnt/c/path/to/hls-hydra && make test'
+wsl -d Ubuntu -- bash -lc 'cd /mnt/c/path/to/hydra && make test'
 ```
 
 The userscript is plain JavaScript with its logic (URL classification, collection, request building, settings defaults) in functions that `test/js/userscript.test.mjs` loads in Node by setting `globalThis.__HYDRA_TEST__` before evaluating the file.
@@ -217,4 +217,4 @@ The userscript is plain JavaScript with its logic (URL classification, collectio
 
 The runtime image is Alpine with `ffmpeg` and `yt-dlp`. yt-dlp is the official standalone `yt-dlp_musllinux` (or `_aarch64`) build, pinned by version and SHA-256 in the `Dockerfile`: Alpine's own package trails the releases, and extractors break often enough that a fresh pin matters. To bump it, change `YTDLP_VERSION` and both hashes from the release's `SHA2-256SUMS`.
 
-Releases are built by `.github/workflows/release.yml` on `v*` tags for `linux/amd64` and `linux/arm64` and pushed to `ghcr.io/battleroid/hls-hydra`.
+Releases are built by `.github/workflows/release.yml` on `v*` tags for `linux/amd64` and `linux/arm64` and pushed to `ghcr.io/battleroid/hydra`.

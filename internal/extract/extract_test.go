@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/testsite"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/testsite"
 )
 
 // The Referer gate: the <source> URL only leads to media with Referer =

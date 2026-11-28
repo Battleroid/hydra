@@ -1,7 +1,7 @@
 # A v* tag tests the tree, then builds the image for amd64 and arm64 and pushes
-# ghcr.io/battleroid/hls-hydra:<version> and :latest with the workflow's own
+# ghcr.io/battleroid/hydra:<version> and :latest with the workflow's own
 # GITHUB_TOKEN; no secret is needed. The first push creates the package: set its
-# visibility to public under Packages > hls-hydra > Package settings, or
+# visibility to public under Packages > hydra > Package settings, or
 # `docker pull` needs a login.
 name: release
 
@@ -44,7 +44,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           # Written out: github.repository has a capital letter, registry names don't.
-          images: ghcr.io/battleroid/hls-hydra
+          images: ghcr.io/battleroid/hydra
           tags: |
             type=ref,event=tag
             type=raw,value=latest

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // ProbeInfo is what ffprobe reports about a URL or file.

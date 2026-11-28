@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/media"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/queue"
-	"github.com/Battleroid/hls-hydra/internal/settings"
-	"github.com/Battleroid/hls-hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/queue"
+	"github.com/Battleroid/hydra/internal/settings"
+	"github.com/Battleroid/hydra/internal/store"
 )
 
 type blockingDL struct {

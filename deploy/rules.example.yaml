@@ -1,4 +1,4 @@
-# hls-hydra routing rules -> mount at /config/rules.yaml
+# hydra routing rules -> mount at /config/rules.yaml
 #
 # For every download the FIRST rule whose `match` holds wins. A rule's `dest`
 # is a Go text/template that renders the path (relative to `root`) the file is

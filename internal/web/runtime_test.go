@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/web"
-	"github.com/Battleroid/hls-hydra/internal/web/webtest"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/web/webtest"
 )
 
 func runtimeEnv(t *testing.T, pool bool, env map[string]string) (*env, *webtest.Settings) {

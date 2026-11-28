@@ -3,7 +3,7 @@ package media
 import (
 	"testing"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 func TestPieceMapBucketsAndShares(t *testing.T) {

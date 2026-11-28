@@ -65,3 +65,13 @@ table.app-cards td { vertical-align: top; }
   .app-proxy-tiles > .app-tile { grid-column: span 2; order: 2; }
   .app-proxy-tiles > .app-tile:first-child, .app-proxy-tiles > .app-proxy-tiles__inuse { grid-column: span 3; order: 1; }
 }
+
+/* "Reload all lists" under the lists table. */
+.app-px-reloadall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pb-space-2, 8px) var(--pb-space-3, 12px);
+  margin-block: var(--pb-space-3, 12px);
+}
+.app-px-acts form { display: inline; }

@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/proxypool/proxytest"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/proxypool/proxytest"
 )
 
 func TestSpreadResumesFinishedParts(t *testing.T) {

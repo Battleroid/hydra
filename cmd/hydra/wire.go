@@ -12,15 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/config"
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/extract"
-	"github.com/Battleroid/hls-hydra/internal/media"
-	"github.com/Battleroid/hls-hydra/internal/queue"
-	"github.com/Battleroid/hls-hydra/internal/router"
-	"github.com/Battleroid/hls-hydra/internal/settings"
-	"github.com/Battleroid/hls-hydra/internal/store"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/internal/config"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/extract"
+	"github.com/Battleroid/hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/queue"
+	"github.com/Battleroid/hydra/internal/router"
+	"github.com/Battleroid/hydra/internal/settings"
+	"github.com/Battleroid/hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // This file adapts the packages to each other. Each package defines the

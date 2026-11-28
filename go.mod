@@ -1,4 +1,4 @@
-module github.com/Battleroid/hls-hydra
+module github.com/Battleroid/hydra
 
 go 1.27
 

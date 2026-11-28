@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // The piece map (core.PieceMap) of one job: every download path records its

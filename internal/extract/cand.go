@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // cand is a candidate plus everything validation learned about it.

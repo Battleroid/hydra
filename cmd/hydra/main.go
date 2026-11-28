@@ -1,4 +1,4 @@
-// Command hydra is the hls-hydra download server.
+// Command hydra is the hydra download server.
 //
 //	hydra serve                       run the server (default)
 //	hydra healthcheck                 exit 0 when the local server answers /healthz
@@ -21,17 +21,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/clients"
-	"github.com/Battleroid/hls-hydra/internal/config"
-	"github.com/Battleroid/hls-hydra/internal/core"
-	"github.com/Battleroid/hls-hydra/internal/library"
-	"github.com/Battleroid/hls-hydra/internal/media"
-	"github.com/Battleroid/hls-hydra/internal/proxypool"
-	"github.com/Battleroid/hls-hydra/internal/queue"
-	"github.com/Battleroid/hls-hydra/internal/router"
-	"github.com/Battleroid/hls-hydra/internal/settings"
-	"github.com/Battleroid/hls-hydra/internal/store"
-	"github.com/Battleroid/hls-hydra/internal/web"
+	"github.com/Battleroid/hydra/clients"
+	"github.com/Battleroid/hydra/internal/config"
+	"github.com/Battleroid/hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/library"
+	"github.com/Battleroid/hydra/internal/media"
+	"github.com/Battleroid/hydra/internal/proxypool"
+	"github.com/Battleroid/hydra/internal/queue"
+	"github.com/Battleroid/hydra/internal/router"
+	"github.com/Battleroid/hydra/internal/settings"
+	"github.com/Battleroid/hydra/internal/store"
+	"github.com/Battleroid/hydra/internal/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

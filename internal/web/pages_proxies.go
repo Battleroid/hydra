@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Battleroid/hls-hydra/internal/core"
+	"github.com/Battleroid/hydra/internal/core"
 )
 
 // Proxy pool states, as ProxyInfo.State carries them.
@@ -80,6 +80,7 @@ func (s *Server) proxyRoutes(rt *Router) {
 	rt.Handle("POST /proxies/check", s.proxiesCheckAll, Session())
 	rt.Handle("POST /proxies/sources", s.proxiesSourceAdd, Session())
 	rt.Handle("POST /proxies/sources/remove", s.proxiesSourceRemove, Session())
+	rt.Handle("POST /proxies/sources/reload", s.proxiesSourceReload, Session())
 	rt.Handle("POST /proxies/{id}/{action}", s.proxiesAction, Session())
 
 	rt.Handle("GET /api/v1/proxies", s.apiProxies, API())
@@ -90,6 +91,7 @@ func (s *Server) proxyRoutes(rt *Router) {
 	rt.Handle("GET /api/v1/proxies/sources", s.apiProxySources, API())
 	rt.Handle("POST /api/v1/proxies/sources", s.apiProxySourceAdd, API())
 	rt.Handle("DELETE /api/v1/proxies/sources", s.apiProxySourceRemove, API())
+	rt.Handle("POST /api/v1/proxies/sources:reload", s.apiProxySourceReload, API())
 }
 
 const (
@@ -238,7 +240,7 @@ func redactSource(src ProxySource) ProxySource {
 func (s *Server) sourceURL(r *http.Request, shown string) (string, error) {
 	shown = strings.TrimSpace(shown)
 	if shown == "" {
-		return "", fmt.Errorf("%w: give the list URL to remove", core.ErrInvalid)
+		return "", fmt.Errorf("%w: give the list URL", core.ErrInvalid)
 	}
 	list, err := s.d.Proxies.Sources(r.Context())
 	if err != nil {
@@ -789,4 +791,44 @@ func (s *Server) apiProxySourceRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// proxiesSourceReload fetches one list again now, or every list when no url
+// is given: proxies it could not add before (the pool was full, say, before
+// its cap was raised) get another chance.
+func (s *Server) proxiesSourceReload(w http.ResponseWriter, r *http.Request) {
+	if !s.proxiesForm(w, r) {
+		return
+	}
+	shown := strings.TrimSpace(r.PostFormValue("url"))
+	if shown == "" {
+		s.proxiesResult(w, r, s.d.Proxies.ReloadSource(r.Context(), ""), "Reloading every list",
+			"Each one is fetched again now. New proxies are checked before any job uses them.")
+		return
+	}
+	u, err := s.sourceURL(r, shown)
+	if err == nil {
+		err = s.d.Proxies.ReloadSource(r.Context(), u)
+	}
+	s.proxiesResult(w, r, err, "Reloading the list", "It is fetched again now. New proxies are checked before any job uses them.")
+}
+
+// apiProxySourceReload is POST /api/v1/proxies/sources:reload[?url=...].
+func (s *Server) apiProxySourceReload(w http.ResponseWriter, r *http.Request) {
+	if s.apiNoPool(w) {
+		return
+	}
+	u := strings.TrimSpace(r.URL.Query().Get("url"))
+	var err error
+	if u != "" {
+		u, err = s.sourceURL(r, u)
+	}
+	if err == nil {
+		err = s.d.Proxies.ReloadSource(r.Context(), u)
+	}
+	if err != nil {
+		s.apiErr(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
