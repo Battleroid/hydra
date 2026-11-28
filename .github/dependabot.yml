@@ -1,0 +1,92 @@
+# Dependency updates and vulnerability fixes. hydra pins exact versions everywhere, so
+# nothing moves unless Dependabot proposes it.
+#
+# - Version updates: weekly, minor and patch grouped into one PR per ecosystem, majors one
+#   PR each. The `applies-to: version-updates` groups leave security updates out, so a
+#   vulnerability fix is always its own PR.
+# - Commit messages: `deps(<ecosystem>): ...`, which pr-title.yml accepts and release-please
+#   files under "Dependencies". GitHub Actions bumps use `ci` (hidden "Internal" section),
+#   because they change no shipped code.
+# - yt-dlp is pinned by version and sha256 in the Dockerfile, which Dependabot cannot see;
+#   bump it by hand.
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+      include: scope
+    groups:
+      go-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  # The runtime image (Dockerfile) and the toolchain image (docker/dev.Dockerfile). Go is
+  # pinned to the go.mod version, so its major and minor are bumped by hand.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: tuesday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+      include: scope
+    ignore:
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+      day: tuesday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+      include: scope
+    ignore:
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  # Caddy and headless-shell in deploy/compose.yml.
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: tuesday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+      include: scope
+    groups:
+      compose-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: wednesday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]

@@ -119,7 +119,7 @@ rules:
     dest: '{{ .host }}/{{ now | date "2006-01" }}/{{ .title | default .id | trunc 120 }}.{{ .ext }}'
 ```
 
-Every rendered path is sanitised and kept inside the library root. See [`deploy/rules.example.yaml`](deploy/rules.example.yaml) for a commented starting point. *(The rule engine is a separate package that is still being integrated; the file format may change before the first release.)*
+Every rendered path is sanitised and kept inside the library root. See [`deploy/rules.example.yaml`](deploy/rules.example.yaml) for a commented starting point.
 
 ## Proxy pool
 
@@ -217,4 +217,13 @@ The userscript is plain JavaScript with its logic (URL classification, collectio
 
 The runtime image is Alpine with `ffmpeg` and `yt-dlp`. yt-dlp is the official standalone `yt-dlp_musllinux` (or `_aarch64`) build, pinned by version and SHA-256 in the `Dockerfile`: Alpine's own package trails the releases, and extractors break often enough that a fresh pin matters. To bump it, change `YTDLP_VERSION` and both hashes from the release's `SHA2-256SUMS`.
 
-Releases are built by `.github/workflows/release.yml` on `v*` tags for `linux/amd64` and `linux/arm64` and pushed to `ghcr.io/battleroid/hydra`.
+Releases are automated with release-please; see [Releases](#releases).
+
+## Releases
+
+Releases come from [release-please](https://github.com/googleapis/release-please) and Conventional Commits:
+
+1. Every push to `main` updates a "chore: release X.Y.Z" pull request. It holds the version bump, `CHANGELOG.md` and `.release-please-manifest.json`. Before 1.0, `feat:` bumps the minor version, and `fix:`, `perf:`, `security:` and `deps:` bump the patch version.
+2. Merging that pull request tags `vX.Y.Z` and publishes a GitHub release with the changelog entry. The same workflow then runs the tests and pushes `ghcr.io/battleroid/hydra:{X.Y.Z, X.Y, latest}` for `linux/amd64` and `linux/arm64`.
+
+PR titles must be Conventional Commits (`feat(extract): …`, `fix(proxies): …`), because pull requests are squash-merged and release-please reads the titles. Dependabot proposes dependency updates weekly as `deps(…)` PRs, and govulncheck runs on every PR and weekly.
