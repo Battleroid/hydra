@@ -60,7 +60,7 @@ services:
   # nothing is published. The fixed address is deliberate: Chrome's DevTools endpoint
   # rejects a Host header that is a name other than localhost, so hydra dials the IP.
   chrome:
-    image: chromedp/headless-shell:159.0.8154.13
+    image: chromedp/headless-shell:159.0.8154.34
     profiles: ["browser"]
     restart: unless-stopped
     shm_size: 1g
