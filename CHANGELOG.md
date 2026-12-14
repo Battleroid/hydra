@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/Battleroid/hydra/compare/v0.3.1...v0.3.2) (2026-12-14)
+
+
+### Dependencies
+
+* **deps:** bump alpine from 3.24.4 to 3.25.0 in the docker-minor-patch group ([#5](https://github.com/Battleroid/hydra/issues/5)) ([d5c1515](https://github.com/Battleroid/hydra/commit/d5c1515dd5806b25a77930f11a1a37ed204fae07))
+* **deps:** bump chromedp/headless-shell from 159.0.8154.13 to 159.0.8154.34 in /deploy ([#4](https://github.com/Battleroid/hydra/issues/4)) ([1836d3a](https://github.com/Battleroid/hydra/commit/1836d3a8ea43a7b09a8dd643454342854689fea5))
+
 ## [0.3.1](https://github.com/Battleroid/hydra/compare/v0.3.0...v0.3.1) (2026-11-28)
 
 
