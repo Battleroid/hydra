@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build --mount=type=cache,target=/g
 # runs on Alpine without Python), pinned by version and sha256. Alpine's own
 # package lags the releases and extractor fixes ship often, so it is not used.
 # To bump: set YTDLP_VERSION and both hashes from the release's SHA2-256SUMS.
-FROM alpine:3.24.4 AS ytdlp
+FROM alpine:3.25.0 AS ytdlp
 ARG TARGETARCH
 ARG YTDLP_VERSION=2026.11.23
 ARG YTDLP_SHA256_AMD64=2c8e854c85f713bee8fa654ba40f39952f0885d9581b90fe7c911ffa56ee2366
@@ -28,7 +28,7 @@ RUN apk add --no-cache ca-certificates wget \
  && echo "${sum}  /yt-dlp" | sha256sum -c - \
  && chmod 0755 /yt-dlp
 
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 RUN apk add --no-cache ffmpeg ca-certificates tzdata \
  && addgroup -S -g 10001 hydra && adduser -S -D -H -u 10001 -G hydra hydra \
  && mkdir -p /downloads /data /config && chown 10001:10001 /downloads /data /config
