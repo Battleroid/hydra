@@ -1,5 +1,5 @@
 # Runtime image: the hydra binary plus ffmpeg and yt-dlp.
-FROM golang:1.27.4-alpine3.24 AS build
+FROM golang:1.27.5-alpine3.24 AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-buildvcs=false
 COPY go.mod go.sum* ./
