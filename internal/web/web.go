@@ -209,6 +209,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, msg st
 	switch status {
 	case http.StatusNotFound:
 		title = "Not found"
+		if msg == notFoundMsg { // the title already says that much
+			msg = "It may have been deleted or moved, or the address is wrong."
+		}
 	case http.StatusForbidden:
 		title = "Request refused"
 	case http.StatusTooManyRequests:

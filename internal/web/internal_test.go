@@ -333,3 +333,22 @@ func TestLoginLimiter(t *testing.T) {
 		t.Errorf("limiter table grew to %d", len(l.byIP))
 	}
 }
+
+// The same cases as test/js/events.test.mjs: the browser rewrites this line.
+func TestProgressMeta(t *testing.T) {
+	for _, c := range []struct {
+		p    core.Progress
+		full bool
+		want string
+	}{
+		{core.Progress{}, false, "starting"},
+		{core.Progress{Stage: "connecting"}, false, "connecting"},
+		{core.Progress{Percent: 39.2, SpeedBps: 6_400_000, ETASeconds: 51}, false, "39% · 6.4 MB/s · 0:51 left"},
+		{core.Progress{Percent: 39.2, BytesDone: 212_000_000, BytesTotal: 540_000_000, SegsDone: 190, SegsTotal: 482, Stage: "video"}, true, "39% · 212 MB of 540 MB · 190/482 segments · video"},
+		{core.Progress{BytesDone: 5_000_000, SpeedBps: 1_000_000, Stage: "downloading"}, true, "5 MB · 1 MB/s · downloading"},
+	} {
+		if got := (jobRow{Active: true, Progress: c.p}).ProgressMeta(c.full); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.p, got, c.want)
+		}
+	}
+}

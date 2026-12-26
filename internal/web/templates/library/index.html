@@ -16,7 +16,7 @@ intercepts, so a middle-click still opens the folder in a new tab.
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-library>
   {{template "page.head" (dict "title" "Library")}}
-  <div class="pb-split app-lib" data-split data-start="20" data-min="12" data-max="40" data-key="hydra-library-tree" data-vars="--lib-h:min(75vh, 44rem)">
+  <div class="pb-split app-lib" data-resizable data-start="20" data-min="12" data-max="40" data-key="hydra-library-tree" data-vars="--lib-h:min(75vh, 44rem)">
     <div class="pb-split__pane app-lib__tree">
       <ul class="pb-tree" role="tree" aria-label="Folders" data-tree data-lib-tree>
         {{template "library.tree.node" $d.Tree}}
@@ -24,7 +24,7 @@ intercepts, so a middle-click still opens the folder in a new tab.
     </div>
     <button type="button" class="pb-split__handle" aria-label="Resize the folder list"></button>
     <div class="pb-split__pane app-lib__main">
-      <div class="pb-split app-lib__inner" data-preview="off" data-split data-start="58" data-min="35" data-max="85" data-key="hydra-library-preview">
+      <div class="pb-split app-lib__inner" data-preview="off" data-resizable data-start="58" data-min="35" data-max="85" data-key="hydra-library-preview">
         <div class="pb-split__pane app-lib__files" id="lib-pane" data-lib-pane>{{template "library.pane" $d}}</div>
         <button type="button" class="pb-split__handle" aria-label="Resize the preview"></button>
         <div class="pb-split__pane app-lib__preview">

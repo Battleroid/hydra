@@ -46,8 +46,10 @@ const on = (root, sel, type, fn) =>
     if (el && root.contains(el)) fn(e, el);
   });
 
-// Dialogs: [data-dialog-open=id] opens a <dialog>.
+// Dialogs: [data-dialog-open=id] opens a <dialog>, [data-dialog-close] closes the one it is in.
 on(document, "[data-dialog-open]", "click", (_e, b) => document.getElementById(b.dataset.dialogOpen)?.showModal());
+
+on(document, "[data-dialog-close]", "click", (_e, b) => b.closest("dialog")?.close());
 
 // Shared confirm ({{template "confirm"}}): a submit button with
 // data-confirm-title asks first (the kit's pbConfirm), then submits its form

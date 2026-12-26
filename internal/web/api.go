@@ -41,12 +41,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(append(b, '\n'))
 }
 
+// notFoundMsg is the message for anything that is not there.
+const notFoundMsg = "Not found."
+
 // statusFor maps service errors to HTTP statuses. Anything unrecognised is a
 // 500 with a generic message: the detail goes to the log, not the client.
 func statusFor(err error) (int, string) {
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		return http.StatusNotFound, "Not found."
+		return http.StatusNotFound, notFoundMsg
 	case errors.Is(err, core.ErrInvalid):
 		return http.StatusBadRequest, cleanMessage(err)
 	}

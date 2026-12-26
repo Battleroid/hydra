@@ -1,15 +1,16 @@
 {{/*
-Patchbay partials. Markup follows docs/dev/patchbay/components/<Name>/example.html
+Patchbay partials. Markup follows components/<Name>/example.html in the kit repo (static/vendor/VENDOR.md),
 with inline styles and handlers removed; behaviour lives in static/js/app.js.
 Call with dict, e.g. {{template "pb.badge" (dict "status" "ok" "text" "opened")}}.
 */}}
 
 {{define "pb.icon"}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}
 
-{{/* status: ok|warn|down|info|maint|unknown|paused; text: lowercase word; solid: bool */}}
-{{define "pb.badge"}}<span class="pb-badge{{if .solid}} pb-badge--solid{{end}}" data-status="{{.status}}"><span class="pb-icon" aria-hidden="true"></span>{{.text}}</span>{{end}}
+{{/* status: ok|warn|down|info|maint|unknown|paused; text: lowercase word; solid: bool; icon: a kit icon in
+     place of the status's own (the "unknown" status draws a question mark: give one when the state is known) */}}
+{{define "pb.badge"}}<span class="pb-badge{{if .solid}} pb-badge--solid{{end}}" data-status="{{.status}}"><span class="pb-icon{{with .icon}} pb-icon--{{.}}{{end}}" aria-hidden="true"></span>{{.text}}</span>{{end}}
 
-{{define "pb.status"}}<span class="pb-status" data-status="{{.status}}"><span class="pb-icon" aria-hidden="true"></span>{{.text}}</span>{{end}}
+{{define "pb.status"}}<span class="pb-status" data-status="{{.status}}"><span class="pb-icon{{with .icon}} pb-icon--{{.}}{{end}}" aria-hidden="true"></span>{{.text}}</span>{{end}}
 
 {{/* A time in a list, table, timeline or meta line: the kit's relative time ("3 hours ago", "in 6 days"), with the
      absolute UTC time as its title and as the text without script. Call with a time.Time or *time.Time; a zero or nil
@@ -28,67 +29,36 @@ Call with dict, e.g. {{template "pb.badge" (dict "status" "ok" "text" "opened")}
 </div>{{end}}
 
 {{/*
-Text-like input. Keys: label, name, type (text), value, placeholder, help, error,
-autocomplete, required, autofocus, icon, affix, id, maxlength, inputmode, pattern,
-private (no spellcheck/autocorrect/translation: for secrets and passphrases).
+The kit's field pattern: a label tied to its control by id, then the help or the error, which the control names in
+aria-describedby. Without an id the control gets "f-<name>", so give one when a page has two fields of one name.
+
+pb.field: a text-like input. Keys: label, name, type (text), value, placeholder, help, error, autocomplete, required,
+autofocus, icon, affix, id, maxlength, inputmode, pattern, private (no spellcheck/autocorrect/translation: for secrets
+and passphrases), narrow (a short box, for a number).
 */}}
-{{define "pb.field"}}<label class="pb-field"{{if .error}} data-invalid{{end}}>
-<span class="pb-field__label">{{.label}}</span>
-<span class="pb-input">{{with .icon}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}{{with .affix}}<span class="pb-input__affix">{{.}}</span>{{end}}<input name="{{.name}}" type="{{or .type "text"}}"{{with .id}} id="{{.}}"{{end}}{{with .value}} value="{{.}}"{{end}}{{with .placeholder}} placeholder="{{.}}"{{end}}{{with .autocomplete}} autocomplete="{{.}}"{{end}}{{with .maxlength}} maxlength="{{.}}"{{end}}{{with .inputmode}} inputmode="{{.}}"{{end}}{{with .pattern}} pattern="{{.}}"{{end}}{{if .required}} required{{end}}{{if .autofocus}} autofocus{{end}}{{if .private}} spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"{{end}}></span>
-{{with .error}}<span class="pb-field__help"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{else}}{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}{{end}}
-</label>{{end}}
+{{define "pb.field"}}{{$id := or .id (print "f-" .name)}}<div class="pb-field"{{if .error}} data-invalid{{end}}>
+<label class="pb-field__label" for="{{$id}}">{{.label}}</label>
+<span class="pb-input{{if .narrow}} app-narrow{{end}}">{{with .icon}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}<input name="{{.name}}" type="{{or .type "text"}}" id="{{$id}}"{{with .value}} value="{{.}}"{{end}}{{with .placeholder}} placeholder="{{.}}"{{end}}{{with .autocomplete}} autocomplete="{{.}}"{{end}}{{with .maxlength}} maxlength="{{.}}"{{end}}{{with .inputmode}} inputmode="{{.}}"{{end}}{{with .pattern}} pattern="{{.}}"{{end}}{{if .required}} required{{end}}{{if .autofocus}} autofocus{{end}}{{if .private}} spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"{{end}}{{template "pb.field.describes" (dict "id" $id "error" .error "help" .help)}}>{{with .affix}}<span class="pb-input__affix">{{.}}</span>{{end}}</span>
+{{template "pb.field.note" (dict "id" $id "error" .error "help" .help)}}
+</div>{{end}}
 
-{{/* Password with show/hide. Keys: label, name, autocomplete, required, error, help, id, private, strength (meter for a new password) */}}
-{{define "pb.password"}}<label class="pb-field"{{if .error}} data-invalid{{end}}>
-<span class="pb-field__label">{{.label}}</span>
-<span class="pb-input"><span class="pb-icon pb-icon--key" aria-hidden="true"></span><input type="password" name="{{.name}}"{{with .id}} id="{{.}}"{{end}}{{with .autocomplete}} autocomplete="{{.}}"{{end}}{{if .required}} required{{end}}{{if .private}} spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"{{end}}><button type="button" class="pb-input__btn" data-reveal aria-label="Show password"><span class="pb-icon pb-icon--eye" aria-hidden="true"></span></button></span>
-{{if .strength}}<span class="pb-strength" data-strength data-level="0" aria-live="polite"><i></i><i></i><i></i><i></i><span>—</span></span>
-{{end}}{{with .error}}<span class="pb-field__help"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{else}}{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}{{end}}
-</label>{{end}}
+{{/* The attributes and the line that tie a control to its error, or else its help. Keys: id, error, help */}}
+{{define "pb.field.describes"}}{{if .error}} aria-invalid="true" aria-describedby="{{.id}}-error"{{else if .help}} aria-describedby="{{.id}}-help"{{end}}{{end}}
+{{define "pb.field.note"}}{{if .error}}<span class="pb-field__error" id="{{.id}}-error"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.error}}</span>{{else if .help}}<span class="pb-field__help" id="{{.id}}-help">{{.help}}</span>{{end}}{{end}}
 
-{{/* Select. Keys: label, name, value, options (list of dict "value" "label"), help, id, small */}}
-{{define "pb.select"}}<label class="pb-field">
-{{with .label}}<span class="pb-field__label">{{.}}</span>{{end}}
-<span class="pb-select{{if .small}} pb-select--sm{{end}}"><select name="{{.name}}"{{with .id}} id="{{.}}"{{end}}>{{$v := .value}}{{range .options}}<option value="{{.value}}"{{if eq (print .value) (print $v)}} selected{{end}}>{{.label}}</option>{{end}}</select></span>
-{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}
-</label>{{end}}
+{{/* Password with show/hide. Keys: label, name, autocomplete, required, autofocus, error, help, id, private */}}
+{{define "pb.password"}}{{$id := or .id (print "f-" .name)}}<div class="pb-field"{{if .error}} data-invalid{{end}}>
+<label class="pb-field__label" for="{{$id}}">{{.label}}</label>
+<span class="pb-input"><span class="pb-icon pb-icon--key" aria-hidden="true"></span><input type="password" name="{{.name}}" id="{{$id}}"{{with .autocomplete}} autocomplete="{{.}}"{{end}}{{if .required}} required{{end}}{{if .autofocus}} autofocus{{end}}{{if .private}} spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"{{end}}{{template "pb.field.describes" (dict "id" $id "error" .error "help" .help)}}><button type="button" class="pb-input__btn" data-reveal aria-label="Show password"><span class="pb-icon pb-icon--eye" aria-hidden="true"></span></button></span>
+{{template "pb.field.note" (dict "id" $id "error" .error "help" .help)}}
+</div>{{end}}
 
-{{/* Checkbox. Keys: label, name, value, checked, hint, disabled */}}
-{{define "pb.checkbox"}}<label class="pb-choice"><input type="checkbox" class="pb-check" name="{{.name}}"{{with .value}} value="{{.}}"{{end}}{{if .checked}} checked{{end}}{{if .disabled}} disabled{{end}}><span>{{.label}}{{with .hint}}<span class="pb-choice__hint">{{.}}</span>{{end}}</span></label>{{end}}
-
-{{/* Switch (applies immediately). Keys: label, name, checked, disabled */}}
-{{define "pb.switch"}}<label class="pb-choice app-switch"><span>{{.label}}</span><input type="checkbox" role="switch" class="pb-switch" name="{{.name}}"{{if .checked}} checked{{end}}{{if .disabled}} disabled{{end}}></label>{{end}}
-
-{{/* CopyField: read-only value with a Copy action. Keys: label, value, id, icon, help, private, secret (masked, with show/hide) */}}
-{{define "pb.copy"}}<label class="pb-field">
-{{with .label}}<span class="pb-field__label">{{.}}</span>{{end}}
-<span class="pb-input">{{with .icon}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}<input readonly{{if .secret}} type="password"{{end}} value="{{.value}}"{{with .id}} id="{{.}}"{{end}}{{if .private}} spellcheck="false" translate="no"{{end}}>{{if .secret}}<button type="button" class="pb-input__btn" data-reveal aria-label="Show password"><span class="pb-icon pb-icon--eye" aria-hidden="true"></span></button>{{end}}<button type="button" class="pb-input__action" data-copy><span class="pb-icon pb-icon--copy" aria-hidden="true"></span><span>Copy</span></button></span>
-{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}
-</label>{{end}}
-
-{{/*
-DatePicker field (the kit's datefield hook). The input keeps yyyy-mm-dd.
-Keys: label, name, value, min, max, error, help, id
-*/}}
-{{define "pb.date"}}<label class="pb-field"{{if .error}} data-invalid{{end}}>
-<span class="pb-field__label">{{.label}}</span>
-<span class="pb-input pb-datefield"{{with .min}} data-min="{{.}}"{{end}}{{with .max}} data-max="{{.}}"{{end}}><input type="text" name="{{.name}}"{{with .id}} id="{{.}}"{{end}} inputmode="numeric" placeholder="yyyy-mm-dd" pattern="\d{4}-\d{2}-\d{2}" autocomplete="off"{{with .value}} value="{{.}}"{{end}}><button type="button" class="pb-input__btn" data-cal aria-label="Open calendar"><span class="pb-icon pb-icon--calendar" aria-hidden="true"></span></button></span>
-{{with .error}}<span class="pb-field__help"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{else}}{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}{{end}}
-</label>{{end}}
-
-{{/* DatePicker range for a toolbar: two inputs with from/to affixes. Keys: from, to (dict name value label), sm (the toolbar size) */}}
-{{define "pb.daterange"}}<div class="pb-daterange">{{range (list .from .to)}}<span class="pb-input{{if $.sm}} pb-input--sm{{end}}"><span class="pb-input__affix">{{.label}}</span><input type="text" name="{{.name}}" inputmode="numeric" placeholder="yyyy-mm-dd" pattern="\d{4}-\d{2}-\d{2}" autocomplete="off" aria-label="{{.aria}}"{{with .value}} value="{{.}}"{{end}}><button type="button" class="pb-input__btn" data-cal aria-label="Open calendar"><span class="pb-icon pb-icon--calendar" aria-hidden="true"></span></button></span>{{end}}</div>{{end}}
-
-{{/*
-TagInput (the kit's tags hook). The hidden input submits the values joined
-by "," or by sep; kit.js adds text still typed when the form submits.
-Keys: label, name, value, placeholder, help, error, sep, id
-*/}}
-{{define "pb.tags"}}<label class="pb-field"{{if .error}} data-invalid{{end}}>
-<span class="pb-field__label">{{.label}}</span>
-<span class="pb-input pb-tags" data-tags{{with .sep}} data-sep="{{.}}"{{end}}{{with .id}} id="{{.}}"{{end}}><input type="hidden" name="{{.name}}" value="{{.value}}"><input{{with .placeholder}} placeholder="{{.}}"{{end}} aria-label="Add {{.label}}" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"></span>
-{{with .error}}<span class="pb-field__help"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{else}}{{with .help}}<span class="pb-field__help">{{.}}</span>{{end}}{{end}}
-</label>{{end}}
+{{/* CopyField: read-only value with a Copy action. Keys: label, value, id, icon, help, private */}}
+{{define "pb.copy"}}{{$id := or .id "copy"}}<div class="pb-field">
+<label class="pb-field__label" for="{{$id}}">{{.label}}</label>
+<span class="pb-input">{{with .icon}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}<input readonly value="{{.value}}" id="{{$id}}"{{if .private}} spellcheck="false" translate="no"{{end}}{{template "pb.field.describes" (dict "id" $id "help" .help)}}><button type="button" class="pb-input__action" data-copy><span class="pb-icon pb-icon--copy" aria-hidden="true"></span><span>Copy</span></button></span>
+{{template "pb.field.note" (dict "id" $id "help" .help)}}
+</div>{{end}}
 
 {{/* Status line of a fieldset footer in form[data-section] (the kit's section hook keeps it: dirty, busy, saved or error; a
      server-rendered saved or error state stays until the next input). Keys: saved (text) */}}

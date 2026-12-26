@@ -33,7 +33,7 @@
               <td><span class="pb-table__name">{{.Name}}</span> <span class="pb-mono app-sub">{{.Prefix}}…</span>{{if .FromEnv}} <span class="pb-badge" data-status="info"><span class="pb-icon" aria-hidden="true"></span>from environment</span>{{end}}</td>
               <td class="pb-mono app-nowrap app-hide-sm">{{template "pb.time" .CreatedAt}}</td>
               <td class="pb-mono app-nowrap app-hide-sm">{{if .LastUsed}}{{template "pb.time" .LastUsed}}{{else}}never{{end}}</td>
-              <td class="pb-cell-actions">{{if .FromEnv}}<span class="app-sub">set in HYDRA_API_TOKENS</span>{{else}}{{template "confirm" (dict "label" "Revoke" "title" (print "Revoke " .Name "?") "body" "Anything using this token can no longer connect. This cannot be undone." "action" "Revoke token" "post" (print "/settings/tokens/" .ID "/revoke"))}}{{end}}</td>
+              <td class="pb-cell-actions">{{if .FromEnv}}<span class="app-sub app-hide-inline-sm">set in HYDRA_API_TOKENS</span>{{else}}{{template "confirm" (dict "label" "Revoke" "title" (print "Revoke " .Name "?") "body" "Anything using this token can no longer connect. This cannot be undone." "action" "Revoke token" "post" (print "/settings/tokens/" .ID "/revoke"))}}{{end}}</td>
             </tr>{{end}}</tbody></table></div>
           {{else}}{{template "page.empty" (dict "icon" "key" "title" "No tokens yet" "body" "Create one for the userscript or a script of your own." "compact" true)}}{{end}}
           <form class="pb-fieldset__foot app-tokenform" method="post" action="/settings/tokens">
@@ -85,7 +85,7 @@
   <form class="pb-form" method="post" action="/settings/runtime" data-section>
     <input type="hidden" name="_csrf" value="{{.csrf}}">
     <input type="hidden" name="section" value="{{$s.ID}}">
-    <fieldset class="pb-fieldset"><legend>{{$s.Title}}</legend>
+    <fieldset class="pb-fieldset"><legend class="pb-sr">{{$s.Title}}</legend>
       {{with $s.Error}}{{template "pb.notice" (dict "status" "down" "title" .)}}{{end}}
       {{range $s.Fields}}{{template "settings.row" .}}{{end}}
       <div class="pb-fieldset__foot">{{if $s.Saved}}{{template "pb.footstatus" (dict "saved" "Saved, applied")}}{{else if $s.Error}}<span class="pb-foot__status" data-state="error" aria-live="polite"><span class="pb-icon pb-icon--status-down" aria-hidden="true"></span><span data-foot-label>Not saved</span></span>{{else}}{{template "pb.footstatus" (dict)}}{{end}}<button type="reset" class="pb-btn pb-btn--ghost">Discard</button><button type="submit" class="pb-btn pb-btn--primary">Save</button></div>
@@ -94,15 +94,15 @@
 </section>{{end}}
 
 {{/* One setting: label, help, where the value comes from (with a reset box when it was saved here), and its control. */}}
-{{define "settings.row"}}{{$id := print "set-" .Key}}<div class="pb-setting app-setting"{{if .Err}} data-invalid{{end}}>
+{{define "settings.row"}}{{$id := print "set-" .Key}}<div class="pb-setting app-setting{{if eq .Kind "bool"}} app-setting--switch{{end}}"{{if .Err}} data-invalid{{end}}>
   <label class="pb-setting__label app-setting__label" for="{{$id}}">{{.Label}}</label>
   <span class="pb-setting__desc app-setting__desc" id="{{$id}}-desc">{{.Help}}
-    <span class="app-setting__src"><span class="pb-badge" data-status="{{if eq .Source "saved"}}info{{else}}unknown{{end}}"><span class="pb-icon" aria-hidden="true"></span>{{.Source}}</span> <span class="pb-mono app-sub">{{.Note}}</span></span>
+    <span class="app-setting__src">{{if eq .Source "saved"}}{{template "pb.badge" (dict "status" "info" "text" "saved" "icon" "edit")}} {{else if eq .Source "env"}}{{template "pb.badge" (dict "status" "unknown" "text" "env" "icon" "terminal")}} {{end}}<span class="pb-mono app-sub">{{if eq .Source "default"}}default · {{end}}{{.Note}}</span></span>
     {{if eq .Source "saved"}}<label class="pb-choice app-setting__reset"><input type="checkbox" class="pb-check" name="reset" value="{{.Key}}"><span>Reset to {{if .EnvValue}}{{.EnvValue}} from {{.Env}}{{else}}the default, {{.Default}}{{end}}</span></label>{{end}}
-    {{with .Err}}<span class="pb-field__help app-setting__err"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{end}}
+    {{with .Err}}<span class="pb-field__error" id="{{$id}}-error"><span class="pb-icon pb-icon--status-down pb-icon--16" aria-hidden="true"></span>{{.}}</span>{{end}}
   </span>
-  {{if eq .Kind "bool"}}<span class="app-setting__ctl"><input type="hidden" name="{{.Key}}" value="off"><input type="checkbox" role="switch" class="pb-switch" id="{{$id}}" name="{{.Key}}" value="on" aria-describedby="{{$id}}-desc"{{if .Checked}} checked{{end}}></span>
-  {{else if eq .Kind "enum"}}{{$v := .Input}}<span class="pb-select app-setting__ctl"><select id="{{$id}}" name="{{.Key}}" aria-describedby="{{$id}}-desc">{{range .Options}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
-  {{else if eq .Kind "int"}}<span class="pb-input app-setting__ctl app-setting__num">{{with .Unit}}<span class="pb-input__affix">{{.}}</span>{{end}}<input type="number" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" min="{{.Min}}" max="{{.Max}}" step="1" inputmode="numeric" required aria-describedby="{{$id}}-desc" data-step><button type="button" class="pb-input__btn" data-dec aria-label="Decrease {{.Label}}"><span class="pb-icon pb-icon--minus" aria-hidden="true"></span></button><button type="button" class="pb-input__btn" data-inc aria-label="Increase {{.Label}}"><span class="pb-icon pb-icon--plus" aria-hidden="true"></span></button></span>
-  {{else}}<span class="pb-input app-setting__ctl app-setting__num"><input type="text" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" placeholder="10m" required spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="{{$id}}-desc"></span>{{end}}
+  {{if eq .Kind "bool"}}<span class="app-setting__ctl"><input type="hidden" name="{{.Key}}" value="off"><input type="checkbox" role="switch" class="pb-switch" id="{{$id}}" name="{{.Key}}" value="on" aria-describedby="{{$id}}-desc"{{if .Err}} aria-invalid="true"{{end}}{{if .Checked}} checked{{end}}></span>
+  {{else if eq .Kind "enum"}}{{$v := .Input}}<span class="pb-select app-setting__ctl"><select id="{{$id}}" name="{{.Key}}" aria-describedby="{{$id}}-desc"{{if .Err}} aria-invalid="true"{{end}}>{{range .Options}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
+  {{else if eq .Kind "int"}}<span class="pb-input app-setting__ctl app-setting__num">{{with .Unit}}<span class="pb-input__affix">{{.}}</span>{{end}}<input type="number" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" min="{{.Min}}" max="{{.Max}}" step="1" inputmode="numeric" required aria-describedby="{{$id}}-desc"{{if .Err}} aria-invalid="true"{{end}} data-step><button type="button" class="pb-input__btn" data-dec aria-label="Decrease {{.Label}}"><span class="pb-icon pb-icon--minus" aria-hidden="true"></span></button><button type="button" class="pb-input__btn" data-inc aria-label="Increase {{.Label}}"><span class="pb-icon pb-icon--plus" aria-hidden="true"></span></button></span>
+  {{else}}<span class="pb-input app-setting__ctl app-setting__num"><input type="text" id="{{$id}}" name="{{.Key}}" value="{{.Input}}" placeholder="10m" required spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="{{$id}}-desc"{{if .Err}} aria-invalid="true"{{end}}></span>{{end}}
 </div>{{end}}

@@ -127,6 +127,32 @@ func TestQueuePaging(t *testing.T) {
 	mustContain(t, "filter kept in the pager", body, `href="/?q=job&amp;page=3"`)
 }
 
+// Enter in a dialog's field presses the form's first submit button, so in a
+// dialog that has to be the action, never Close or Cancel.
+func TestDialogEnterSubmits(t *testing.T) {
+	e := newEnv(t)
+	seedBoard(e)
+	e.login()
+	dialog := regexp.MustCompile(`(?s)<dialog\b.*?</dialog>`)
+	button := regexp.MustCompile(`<button\b[^>]*>`)
+	for page, want := range map[string]string{"/": "Add to queue", "/library": "Move"} {
+		_, body := e.get(page, nil)
+		d := dialog.FindString(body)
+		if d == "" {
+			t.Fatalf("%s: no dialog", page)
+		}
+		for _, loc := range button.FindAllStringIndex(d, -1) {
+			if strings.Contains(d[loc[0]:loc[1]], `type="button"`) {
+				continue
+			}
+			if !strings.HasPrefix(d[loc[1]:], want) {
+				t.Errorf("%s: the first submit button is %s, want %q", page, d[loc[0]:loc[1]], want)
+			}
+			break
+		}
+	}
+}
+
 func TestEmptyQueue(t *testing.T) {
 	e := newEnv(t)
 	e.login()

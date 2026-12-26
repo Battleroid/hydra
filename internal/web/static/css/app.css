@@ -14,6 +14,7 @@ kit's own motion already honours it.
 .app-logo__bg { fill: var(--accent); }
 .app-logo__ring { fill: none; stroke: var(--on-accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .app-logo__dot { fill: var(--pop-yellow); }
+.app-result-actions { justify-content: center; }
 .app-center { justify-items: center; text-align: center; }
 .app-account { gap: var(--space-2); padding: 0 var(--space-2); }
 .app-account__menu form { margin: 0; }
@@ -21,6 +22,13 @@ kit's own motion already honours it.
 .app-live { white-space: nowrap; }
 @media (max-width: 32.5rem) {
   .app-account__name { display: none; }
+  /* The icon alone says live, reconnecting or signed out; the word stays for screen readers. */
+  .app-live__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* The narrowest phones: the mark alone names the app. */
+@media (max-width: 22.4rem) {
+  .app-brand__name { display: none; }
 }
 
 /* ---- layout utilities ---- */
@@ -33,10 +41,9 @@ kit's own motion already honours it.
 .app-nowrap { white-space: nowrap; }
 .app-disabled { pointer-events: none; opacity: .5; }
 .app-pagehead { margin-bottom: 0; }
-/* A header without breadcrumbs: its actions sit beside the title, not under it. */
-@media (min-width: 40.0625rem) {
-  .app-head-actions { grid-row: 1 / span 3; }
-}
+/* A header without breadcrumbs: its actions sit beside the title at any width, not under it. */
+.app-pagehead--bare { grid-template-columns: minmax(0, 1fr) auto; }
+.app-head-actions { grid-column: 2; grid-row: 1; align-self: center; }
 .app-pagehead__title { overflow-wrap: anywhere; min-width: 0; }
 .app-crumbs > ol { flex-wrap: nowrap; }
 .app-crumbs li { flex: none; }
@@ -46,9 +53,14 @@ kit's own motion already honours it.
 .app-err { display: block; color: var(--down); }
 .app-url { overflow-wrap: anywhere; min-width: 0; }
 .app-panel { min-width: 0; }
+.app-panel__title { margin: 0; font: 600 var(--pb-text-15)/1.25rem var(--font-serif); color: var(--ink); }
+.app-end { margin-inline-start: auto; }
+/* A slot a script fills: no gap around it while it is empty. */
+.app-slot:not(:has(> *)) { display: none; }
 .app-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .app-steps { margin: 0 0 var(--space-4); padding-left: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.app-steps--end { margin-bottom: 0; }
 .app-row-muted td, .app-row-muted a { color: var(--ink-muted); }
 
 /* Tables: a cell that takes the spare width and truncates inside it; columns that give way on narrow screens. */
@@ -66,9 +78,14 @@ kit's own motion already honours it.
   .app-hide-sm, .app-hide-xs { display: none; }
   .app-show-sm, .app-show-xs { display: block; }
 }
+@media (max-width: 45rem) {
+  .app-hide-inline-sm { display: none; }
+}
 .app-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 .app-menu form { margin: 0; }
 .app-menu form > button { width: 100%; }
+
+.app-narrow { max-width: 14rem; }
 
 /* ---- queue ---- */
 .app-stats { display: grid; gap: var(--space-6); }
@@ -106,8 +123,14 @@ kit's own motion already honours it.
 }
 
 /* ---- rules ---- */
+/* The file is long: Save stays in reach at the bottom of the window. */
+.app-savebar { position: sticky; bottom: 0; z-index: 1; padding: var(--space-3) 0; background: var(--bg); border-top: var(--stroke-1) solid var(--line); }
 .app-caps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
 .app-code { min-width: 0; }
+
+@media (max-width: 40rem) {
+  .app-savebar__state:not([data-dirty]) { display: none; }
+}
 
 /* ---- settings ---- */
 .app-tokenform { align-items: end; flex-wrap: wrap; }
@@ -127,8 +150,10 @@ kit's own motion already honours it.
   .app-lib__inner { grid-template-columns: minmax(0, 1fr); }
   .app-lib__inner > :not(.app-lib__files) { display: none; }
 }
+/* The doubled class outranks the kit, which stacks both panes at this width: here only the files stay. */
 @media (max-width: 40rem) {
-  .app-lib { grid-template-columns: minmax(0, 1fr); height: 70vh; }
+  .app-lib.app-lib, .app-lib__inner.app-lib__inner { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .app-lib { height: 70vh; }
   .app-lib > :not(.app-lib__main) { display: none; }
 }
 .app-lib__inner[data-preview="off"] { grid-template-columns: minmax(0, 1fr); }
@@ -150,14 +175,21 @@ kit's own motion already honours it.
 .app-trace > li { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 
 /* Queue sorting: the header buttons sort at any width; the sort menu stands in for them once columns drop out. */
+.app-notes { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0; }
+.app-results { position: relative; isolation: isolate; }
 .app-sortbar { display: none; justify-content: flex-end; padding: var(--space-2) var(--space-4) 0; }
 @media (max-width: 87.5rem) {
   .app-sortbar { display: flex; }
 }
+/* While the headers still show the order, the menu is an icon in the empty header over the row actions. */
+@media (min-width: 45.0625rem) {
+  .app-sortbar { position: absolute; z-index: calc(var(--pb-z-raised) + 3); top: var(--space-1); right: var(--space-4); padding: 0; }
+  .app-sortbar__label { display: none; }
+}
 .app-filter-help { width: min(34rem, calc(100vw - 2 * var(--space-4))); }
 .app-help-keys dd { white-space: normal; overflow-wrap: anywhere; font-size: 0.75rem; }
 .app-filter-help { max-height: calc(100dvh - 8rem); overflow-y: auto; }
-.app-help-eg { display: inline-block; margin-right: var(--space-3); white-space: nowrap; }
+.app-help-eg { display: inline-block; margin-right: var(--space-3); overflow-wrap: anywhere; }
 /* The Size column shows a finished job's size from this width up; narrower, the progress cell still does. */
 @media (min-width: 62.0625rem) {
   .app-prog-size { display: none; }
@@ -171,10 +203,13 @@ kit's own motion already honours it.
 .app-setting__num { width: 10.5rem; }
 .app-setting__src { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .app-setting__reset { justify-self: start; }
-.app-setting__err { color: var(--down); }
 @media (max-width: 36rem) {
   .app-setting { grid-template-columns: minmax(0, 1fr); }
   .app-setting__ctl { grid-column: 1; grid-row: auto; justify-self: start; }
+  /* A switch is small enough to stay beside its label. */
+  .app-setting--switch { grid-template-columns: minmax(0, 1fr) auto; }
+  .app-setting--switch > .app-setting__ctl { grid-column: 2; grid-row: 1; justify-self: end; }
+  .app-setting--switch > .app-setting__desc { grid-column: 1 / -1; }
 }
 
 /* ---- job page: the piece map ---- */

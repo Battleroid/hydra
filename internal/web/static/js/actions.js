@@ -50,8 +50,27 @@ export async function ask(b) {
   });
 }
 
-// swapRow replaces a table row with the server's new one, keeping its checkbox.
-export function swapRow(row, html) {
+// focusIn says which control of a row has the focus, so a new copy of the row
+// can take it over ("" when none has).
+export function focusIn(row) {
+  const el = document.activeElement;
+  if (!el || !row?.contains(el)) return "";
+  if (el.matches("[data-check]")) return "[data-check]";
+  if (el.matches("[data-job-action]") && !el.closest("[popover]")) return `[data-job-action="${el.dataset.jobAction}"]`;
+  if (el.matches("a.pb-table__name")) return "a.pb-table__name";
+  return "[popovertarget]";
+}
+
+// refocus puts the focus on that control, or on the row's menu button when the
+// new row has no such control (Pause became Resume).
+export function refocus(row, sel) {
+  if (sel) (row?.querySelector(sel) ?? row?.querySelector("[popovertarget]"))?.focus({ preventScroll: true });
+}
+
+// swapRow replaces a table row with the server's new one, keeping its checkbox
+// and the focus. focus names the control to focus when the row lost it (the
+// button that was pressed is disabled while its action runs).
+export function swapRow(row, html, focus = focusIn(row)) {
   if (!html.trim()) {
     row.remove();
     document.dispatchEvent(new CustomEvent("hydra:rowswap"));
@@ -66,6 +85,7 @@ export function swapRow(row, html) {
   const box = next.querySelector("[data-check]");
   if (box && was) box.checked = true;
   init(next);
+  refocus(next, focus);
   document.dispatchEvent(new CustomEvent("hydra:rowswap"));
   return next;
 }
@@ -80,6 +100,8 @@ document.addEventListener("click", async (e) => {
   if (!id) return;
   const hidden = new URLSearchParams(location.search).get("hidden") === "1" ? "?hidden=1" : "";
   const parts = b.hasAttribute("data-parts");
+  const focus = b.closest("[popover]") ? "[popovertarget]" : `[data-job-action="${b.dataset.jobAction}"]`;
+  const near = row?.nextElementSibling ?? row?.previousElementSibling;
   b.disabled = true;
   const res = await post(`/jobs/${encodeURIComponent(id)}/${encodeURIComponent(b.dataset.jobAction)}${hidden}`, { parts });
   b.disabled = false;
@@ -93,6 +115,11 @@ document.addEventListener("click", async (e) => {
       document.dispatchEvent(new CustomEvent("hydra:partsswap"));
     }
   } else if (row) {
-    swapRow(row, html);
+    // A live update may have replaced the row while the action ran.
+    const now = row.isConnected ? row : [...document.querySelectorAll("tr[data-id]")].find((r) => r.dataset.id === id);
+    const lost = document.activeElement === document.body || now?.contains(document.activeElement);
+    if (now) swapRow(now, html, lost ? focus : "");
+    // The row went (deleted, or hidden from this view): carry on from its neighbor.
+    if (lost && !html.trim()) refocus(near, "a.pb-table__name");
   }
 });

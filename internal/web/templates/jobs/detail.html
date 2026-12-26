@@ -6,11 +6,11 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{define "content"}}{{$d := .Data}}
 <section class="app-page" data-job data-id="{{$d.Row.ID}}">
   <div class="app-page" id="job-parts">{{template "job.parts" $d}}</div>
-  <div id="job-player">{{template "job.player" $d}}</div>
+  <div class="app-slot" id="job-player">{{template "job.player" $d}}</div>
   <div class="app-page" id="job-info">{{template "job.info" $d}}</div>
   {{template "job.pieces"}}
   <section class="pb-dash__panel app-panel" aria-labelledby="logs-title">
-    <div class="pb-dash__head"><h3 id="logs-title">Log</h3><span class="pb-mono app-sub">UTC</span></div>
+    <div class="pb-dash__head"><h2 class="app-panel__title" id="logs-title">Log</h2><span class="pb-mono app-sub">UTC</span></div>
     <div class="pb-log" data-log data-max="1000">
       <div class="pb-toolbar">
         <span class="pb-input pb-input--sm app-grow"><span class="pb-icon pb-icon--search" aria-hidden="true"></span><input type="search" placeholder="Filter lines" aria-label="Filter lines" data-log-search></span>
@@ -33,7 +33,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{/* The piece map (static/js/pieces.js fills it from /jobs/{id}/pieces and the "pieces" events). It stays hidden for a
      download that has no map, and without script. */}}
 {{define "job.pieces"}}<section class="pb-dash__panel app-panel app-pieces" aria-labelledby="pieces-title" data-pieces hidden>
-  <div class="pb-dash__head"><h3 id="pieces-title">Pieces</h3></div>
+  <div class="pb-dash__head"><h2 class="app-panel__title" id="pieces-title">Pieces</h2></div>
   <ul class="app-pieces__legend" aria-label="Legend">
     <li><span class="app-pieces__sw" data-state="d" aria-hidden="true"></span>done <b class="pb-mono" data-count="d">0</b></li>
     <li><span class="app-pieces__sw" data-state="a" aria-hidden="true"></span>active <b class="pb-mono" data-count="a">0</b></li>
@@ -45,7 +45,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
   <div class="app-pieces__tracks" data-pieces-tracks></div>
   <p class="app-sub app-pieces__summary" id="pieces-summary" aria-live="polite" data-pieces-summary></p>
   <div class="app-pieces__carriers" data-pieces-carriers hidden>
-    <h4 class="app-pieces__h">Carriers</h4>
+    <h3 class="app-pieces__h">Carriers</h3>
     <div class="pb-tablescroll"><table class="pb-table"><thead><tr><th>carrier</th><th>pieces</th><th>bytes</th><th>share</th></tr></thead><tbody></tbody></table></div>
   </div>
   <div class="app-pieces__tip" role="tooltip" data-pieces-tip hidden></div>
@@ -54,7 +54,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{define "job.parts"}}{{$d := .}}{{$r := $d.Row}}
 <header class="pb-pagehead app-pagehead" id="job-head" data-status="{{$r.Status}}">
   <nav class="pb-crumbs app-crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Queue</a></li><li><span aria-current="page">{{truncmid $r.Title 60}}</span></li></ol></nav>
-  <h1 class="pb-pagehead__title app-pagehead__title">{{$r.Title}} {{template "pb.badge" (dict "status" $r.Tone "text" $r.StatusWord)}}</h1>
+  <h1 class="pb-pagehead__title app-pagehead__title">{{$r.Title}} {{template "pb.badge" (dict "status" $r.Tone "text" $r.StatusWord "icon" $r.StatusIcon)}}</h1>
   <p class="pb-pagehead__meta"><span>{{$r.Host}}</span> · <span>added {{template "pb.time" $r.CreatedAt}}</span>{{if gt $r.Attempts 1}} · <span>{{$r.Attempts}} attempts</span>{{end}}{{if $r.Hidden}} · <span>hidden</span>{{end}}</p>
   <div class="pb-pagehead__actions">
     {{if $r.CanRetry}}<button type="button" class="pb-btn" data-job-action="retry" data-parts>{{template "pb.icon" "refresh"}}Retry</button>{{end}}
@@ -79,10 +79,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{if or $r.Active (and $r.CanResume (gt $r.Progress.Percent 0.0))}}
 <div class="app-bigprog" data-prog>
   <progress class="pb-progressbar" max="100"{{if or (gt $r.Progress.Percent 0.0) (ne (print $r.Status) "resolving")}} value="{{pct $r.Percent}}"{{end}} data-prog-bar aria-label="Progress">{{pct $r.Percent}}%</progress>
-  <p class="pb-mono app-prog__meta"><span data-prog-pct>{{pct $r.Percent}}%</span>
-    · <span data-prog-bytes>{{bytes $r.Progress.BytesDone}}{{if $r.Progress.BytesTotal}} of {{bytes $r.Progress.BytesTotal}}{{end}}</span>
-    {{if $r.Progress.SegsTotal}}· <span data-prog-segs>{{$r.Progress.SegsDone}}/{{$r.Progress.SegsTotal}} segments</span>{{end}}
-    {{if $r.Active}}· <span data-prog-speed>{{rate $r.Progress.SpeedBps}}</span> · <span data-prog-eta>{{if gt $r.Progress.ETASeconds 0.0}}{{duration $r.Progress.ETASeconds}} left{{else}}{{$r.Progress.Stage}}{{end}}</span>{{end}}</p>
+  <p class="pb-mono app-prog__meta" data-prog-meta="full">{{$r.ProgressMeta true}}</p>
 </div>
 {{end}}
 
@@ -92,7 +89,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{define "job.info"}}{{$d := .}}{{$r := $d.Row}}
 <div class="pb-dash">
   <section class="pb-dash__panel" data-span="6" aria-labelledby="resolved-title">
-    <div class="pb-dash__head"><h3 id="resolved-title">Resolved</h3></div>
+    <div class="pb-dash__head"><h2 class="app-panel__title" id="resolved-title">Resolved</h2></div>
     {{if $d.Res}}
     <dl class="pb-dl">
       <div><dt>kind</dt><dd class="pb-mono">{{$d.Res.Kind}}{{with $d.Res.Ext}} · .{{.}}{{end}}</dd></div>
@@ -102,11 +99,11 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
       <div><dt>resolver</dt><dd class="pb-mono">{{$d.Res.Resolver}}</dd></div>
       <div><dt>media url</dt><dd class="pb-mono app-url" title="{{$d.MediaURL}}">{{truncmid $d.MediaURL 64}}</dd><dd class="pb-dl__act"><button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" data-copy-value="{{$d.MediaURL}}">{{template "pb.icon" "copy"}}<span>Copy</span></button></dd></div>
     </dl>
-    {{else}}<p class="app-sub">Nothing has been resolved yet.</p>{{end}}
+    {{else}}<p class="app-sub">{{if $r.Terminal}}No media was resolved.{{else}}Nothing has been resolved yet.{{end}}</p>{{end}}
   </section>
 
   <section class="pb-dash__panel" data-span="6" aria-labelledby="routed-title">
-    <div class="pb-dash__head"><h3 id="routed-title">Filed as</h3></div>
+    <div class="pb-dash__head"><h2 class="app-panel__title" id="routed-title">Filed as</h2></div>
     <dl class="pb-dl">
       <div><dt>rule</dt><dd class="pb-mono">{{or $d.Job.Rule "—"}}</dd></div>
       <div><dt>destination</dt><dd class="pb-mono app-url" title="{{$r.DestPath}}">{{or $r.DestPath "—"}}</dd>{{if $r.HasFile}}<dd class="pb-dl__act"><a class="pb-btn pb-btn--ghost pb-btn--sm" href="/library?path={{pathdir $r.DestPath}}">{{template "pb.icon" "folder"}}<span>Show</span></a></dd>{{end}}</div>
@@ -118,13 +115,13 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 
   {{if $d.Candidates}}
   <section class="pb-dash__panel" data-span="12" aria-labelledby="cands-title">
-    <div class="pb-dash__head"><h3 id="cands-title">Candidates</h3><span class="pb-mono app-sub">{{$d.Accepted}} accepted of {{len $d.Candidates}}</span></div>
+    <div class="pb-dash__head"><h2 class="app-panel__title" id="cands-title">Candidates</h2><span class="pb-mono app-sub">{{$d.Accepted}} accepted of {{len $d.Candidates}}</span></div>
     <div class="pb-tablescroll">
       <table class="pb-table pb-table--compact app-cands">
         <thead><tr><th>Verdict</th><th>Source</th><th>URL</th><th class="app-hide-sm">Size</th><th class="pb-num app-hide-sm">Score</th><th>Why</th></tr></thead>
         <tbody>
         {{range $d.Candidates}}<tr{{if .Picked}} class="app-picked"{{end}}>
-          <td class="app-nowrap">{{if .Picked}}{{template "pb.badge" (dict "status" "ok" "text" "picked" "solid" true)}}{{else if .Accepted}}{{template "pb.badge" (dict "status" "ok" "text" "accepted")}}{{else}}{{template "pb.badge" (dict "status" "unknown" "text" "rejected")}}{{end}}</td>
+          <td class="app-nowrap">{{if .Picked}}{{template "pb.badge" (dict "status" "ok" "text" "picked" "solid" true)}}{{else if .Accepted}}{{template "pb.badge" (dict "status" "ok" "text" "accepted")}}{{else}}{{template "pb.badge" (dict "status" "unknown" "text" "rejected" "icon" "close")}}{{end}}</td>
           <td class="pb-mono app-nowrap">{{.Source}}{{with .Kind}}<span class="app-sub"> · {{.}}</span>{{end}}</td>
           <td class="pb-mono app-url" title="{{.URL}}">{{truncmid .URL 56}}{{with .FinalURL}}<span class="app-sub app-url" title="{{.}}"> → {{truncmid . 40}}</span>{{end}}</td>
           <td class="pb-mono app-nowrap app-hide-sm">{{if gt .Height 0}}{{.Height}}p{{end}}{{if gt .Size 0}} {{bytes .Size}}{{end}}</td>
@@ -139,7 +136,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 
   {{if $d.Attempts}}
   <section class="pb-dash__panel" data-span="12" aria-labelledby="attempts-title">
-    <div class="pb-dash__head"><h3 id="attempts-title">Attempts</h3><span class="pb-mono app-sub">{{len $d.Attempts}}</span></div>
+    <div class="pb-dash__head"><h2 class="app-panel__title" id="attempts-title">Attempts</h2><span class="pb-mono app-sub">{{len $d.Attempts}}</span></div>
     <ol class="pb-timeline">
       {{range $d.Attempts}}{{with .Day}}<li class="pb-timeline__day">{{.}}</li>{{end}}
       <li class="pb-event" data-status="{{.Status}}"><span class="pb-event__mark"><span class="pb-icon pb-icon--status-{{.Status}}" aria-hidden="true"></span></span><p class="pb-event__title"><b>Attempt {{.N}}</b>{{with .Resolver}} via {{.}}{{end}}{{if eq .Status "info"}} is running{{else if eq .Status "down"}} failed{{else}} finished{{end}}</p><time class="pb-event__time" datetime="{{iso .StartedAt}}">{{clock .StartedAt}}</time>
@@ -154,7 +151,7 @@ and "job.player" fill #job-info and #job-player. The log viewer lives outside bo
 {{define "job.player"}}{{$d := .}}
 {{if $d.Player}}{{$p := $d.Player}}
 <section class="pb-dash__panel app-panel" aria-labelledby="player-title">
-  <div class="pb-dash__head"><h3 id="player-title">Play</h3><a class="pb-btn pb-btn--sm" href="{{$p.Download}}">{{template "pb.icon" "download"}}Download</a></div>
+  <div class="pb-dash__head"><h2 class="app-panel__title" id="player-title">Play</h2><a class="pb-btn pb-btn--sm app-end" href="{{$p.Download}}">{{template "pb.icon" "download"}}Download</a></div>
   {{if $p.Audio}}
   <figure class="pb-player pb-player--audio" data-player aria-label="{{$p.Name}}"{{if $p.Duration}} data-duration="{{$p.Duration}}"{{end}}>
     <div class="pb-player__head">{{template "pb.icon" "volume"}}<span class="pb-player__title">{{$p.Name}}</span></div>
