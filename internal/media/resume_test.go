@@ -214,6 +214,13 @@ func TestTLSInterceptingProxyIsReportedTampered(t *testing.T) {
 	}
 }
 
+// oneAtATime is a testChooser that lets the job run one part at a time.
+type oneAtATime struct{ *testChooser }
+
+func (oneAtATime) Width() int { return 1 }
+
+// One part at a time: with several in flight, a part could spend its whole
+// budget on the bad proxies while the others held the only good one.
 func TestPartOutlastsManyBadProxies(t *testing.T) {
 	blob := mediaBlob(t, 512<<10)
 	srv := newRangeServer(t, blob)
@@ -225,10 +232,17 @@ func TestPartOutlastsManyBadProxies(t *testing.T) {
 	}
 	fleet = append(fleet, proxytest.NewSOCKS5(t))
 	ch := newTestChooser(1, fleet...)
-	res, _ := runJob(t, Spec{Kind: core.KindDirect, URL: srv.URL + "/file.mp4", Pieces: ch, PieceSize: 128 << 10, RetryBackoff: time.Millisecond})
+	res, _ := runJob(t, Spec{Kind: core.KindDirect, URL: srv.URL + "/file.mp4", Pieces: oneAtATime{ch}, PieceSize: 128 << 10, RetryBackoff: time.Millisecond})
 	got, _ := os.ReadFile(res.Path)
 	if sha(got) != sha(blob) {
 		t.Fatal("output differs")
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for _, p := range fleet[:10] {
+		if len(ch.fails[p.URL()]) == 0 {
+			t.Errorf("bad proxy %s was never tried", p.URL())
+		}
 	}
 }
 
