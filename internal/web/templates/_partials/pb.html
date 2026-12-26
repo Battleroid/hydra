@@ -6,10 +6,11 @@ Call with dict, e.g. {{template "pb.badge" (dict "status" "ok" "text" "opened")}
 
 {{define "pb.icon"}}<span class="pb-icon pb-icon--{{.}}" aria-hidden="true"></span>{{end}}
 
-{{/* status: ok|warn|down|info|maint|unknown|paused; text: lowercase word; solid: bool */}}
-{{define "pb.badge"}}<span class="pb-badge{{if .solid}} pb-badge--solid{{end}}" data-status="{{.status}}"><span class="pb-icon" aria-hidden="true"></span>{{.text}}</span>{{end}}
+{{/* status: ok|warn|down|info|maint|unknown|paused; text: lowercase word; solid: bool; icon: a kit icon in
+     place of the status's own (the "unknown" status draws a question mark: give one when the state is known) */}}
+{{define "pb.badge"}}<span class="pb-badge{{if .solid}} pb-badge--solid{{end}}" data-status="{{.status}}"><span class="pb-icon{{with .icon}} pb-icon--{{.}}{{end}}" aria-hidden="true"></span>{{.text}}</span>{{end}}
 
-{{define "pb.status"}}<span class="pb-status" data-status="{{.status}}"><span class="pb-icon" aria-hidden="true"></span>{{.text}}</span>{{end}}
+{{define "pb.status"}}<span class="pb-status" data-status="{{.status}}"><span class="pb-icon{{with .icon}} pb-icon--{{.}}{{end}}" aria-hidden="true"></span>{{.text}}</span>{{end}}
 
 {{/* A time in a list, table, timeline or meta line: the kit's relative time ("3 hours ago", "in 6 days"), with the
      absolute UTC time as its title and as the text without script. Call with a time.Time or *time.Time; a zero or nil

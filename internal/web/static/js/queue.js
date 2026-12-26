@@ -19,7 +19,7 @@
 import { pbToast } from "../vendor/patchbay/patchbay.mjs";
 import { init } from "./kit.js";
 import { connect, paintProgress } from "./events.js";
-import { post, ask, swapRow } from "./actions.js";
+import { post, ask, swapRow, focusIn, refocus } from "./actions.js";
 import { mustRefresh } from "./queue_live.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -89,7 +89,7 @@ on("click", "[data-select-none]", () => {
   syncBulk();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && picked().length && !document.querySelector("dialog[open]")) {
+  if (e.key === "Escape" && picked().length && !document.querySelector("dialog[open], :popover-open")) {
     checks().forEach((c) => { c.checked = false; });
     syncBulk();
   }
@@ -118,14 +118,26 @@ on("click", "[data-bulk]", async (_e, b) => {
 
 // ---- reloading ----
 
-// refreshTable re-fetches the current page of results, keeping what is checked.
+// An open menu lives in the table: replacing the table would close it under the
+// pointer, so live updates wait until it is closed.
+const menuOpen = () => !!results()?.querySelector(":popover-open");
+
+// refreshTable re-fetches the current page of results, keeping what is checked
+// and what has the focus.
+let quiet = false;
 async function refreshTable() {
   const target = results();
   if (!target || !window.htmx) return;
+  if (menuOpen()) return scheduleTable();
+  const row = document.activeElement?.closest?.("#jobs-results tr[data-id]");
+  const id = row?.dataset.id, focus = focusIn(row);
+  quiet = true;
   const keep = new Set(picked().map((c) => c.value));
   await window.htmx.ajax("GET", location.pathname + location.search, { target: "#jobs-results", swap: "innerHTML" });
+  quiet = false;
   checks().forEach((c) => { c.checked = keep.has(c.value); });
   syncBulk();
+  if (focus && document.activeElement === document.body) refocus(rowFor(id), focus);
 }
 
 async function refreshStats() {
@@ -145,34 +157,40 @@ const scheduleStats = debounce(refreshStats, 1500);
 
 // Sorting replaces the table, header buttons and all: put the focus back on the
 // control that was used, so the keyboard does not start over from the top.
-let refocus = null;
+let sorted = null;
 document.addEventListener("htmx:beforeRequest", (e) => {
   const el = e.detail?.elt;
   if (!(el instanceof Element) || !el.matches("[data-sort]")) return;
-  refocus = el.classList.contains("pb-th-sort") ? `.pb-th-sort[data-sort="${el.dataset.sort}"]` : '[popovertarget="sort-menu"]';
+  sorted = el.classList.contains("pb-th-sort") ? `.pb-th-sort[data-sort="${el.dataset.sort}"]` : '[popovertarget="sort-menu"]';
 });
 document.addEventListener("htmx:afterSettle", (e) => {
   if (e.target?.id === "jobs-results" || e.detail?.target?.id === "jobs-results") {
     init(results());
     syncBulk();
-    if (refocus) $(refocus, results())?.focus();
-    refocus = null;
+    if (sorted) $(sorted, results())?.focus();
+    sorted = null;
   }
 });
 // The form's own submit (a new filter) swaps the table; selection does not survive that.
 document.addEventListener("htmx:afterSwap", (e) => {
-  if (e.detail?.target?.id === "jobs-results") syncBulk();
+  if (e.detail?.target?.id !== "jobs-results") return;
+  syncBulk();
+  // Say how many match after a filter, a sort or a page, not after a live refresh.
+  const n = $("[data-results]", results())?.dataset.total;
+  if (!quiet && n !== undefined) $("[data-results-status]").textContent = `${n} ${n === "1" ? "download" : "downloads"}`;
 });
 
 // ---- live ----
 
 async function updateRow(id) {
   const row = rowFor(id);
-  if (mustRefresh(location.search, !!row)) return scheduleTable();
+  if (mustRefresh(location.search, !!row) || menuOpen()) return scheduleTable();
   try {
     const res = await fetch(`/jobs/${encodeURIComponent(id)}/row${showingHidden() ? "?hidden=1" : ""}`, { credentials: "same-origin", headers: { "HX-Request": "true" } });
     if (!res.ok) return scheduleTable();
-    swapRow(row, await res.text());
+    const html = await res.text();
+    if (menuOpen() || !row.isConnected) return scheduleTable();
+    swapRow(row, html);
   } catch {
     scheduleTable();
   }

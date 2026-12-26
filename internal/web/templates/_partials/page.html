@@ -74,7 +74,7 @@ div open after the listed actions; put the extra markup next, then
 {{define "page.head.close"}}</div>
 </header>{{end}}
 
-{{define "page.head.top"}}<header class="pb-pagehead app-pagehead">
+{{define "page.head.top"}}<header class="pb-pagehead app-pagehead{{if not .crumbs}} app-pagehead--bare{{end}}">
 {{with .crumbs}}<nav class="pb-crumbs app-crumbs" aria-label="Breadcrumb"><ol>{{$n := len .}}{{range $i, $c := .}}<li>{{if eq (add $i 1) $n}}<span aria-current="page">{{$c.label}}</span>{{else}}<a href="{{$c.href}}">{{$c.label}}</a>{{end}}</li>{{end}}</ol></nav>{{end}}
 <h1 class="pb-pagehead__title app-pagehead__title">{{.title}}{{with .badge}} {{template "pb.badge" .}}{{end}}{{with .note}} <span class="pb-person__meta app-title-note">{{.}}</span>{{end}}</h1>
 {{with .desc}}<p class="pb-pagehead__desc">{{.}}</p>{{end}}{{with .meta}}<p class="pb-pagehead__meta"><span{{attrs $.metaAttrs}}>{{range $i, $m := .}}{{if $i}} · {{end}}{{if eq (printf "%T" $m) "map[string]interface {}"}}{{with $m.label}}{{.}} {{end}}{{template "pb.time" $m.time}}{{else}}{{$m}}{{end}}{{end}}</span></p>{{end}}{{end}}
@@ -124,7 +124,9 @@ Example:
 
 {{/*
 dialog.head and dialog.foot: the top and bottom of a kit Dialog. Put them
-inside dialog.pb-dialog > form, around div.pb-dialog__body.
+inside dialog.pb-dialog > form, around div.pb-dialog__body. Close and Cancel
+are plain buttons (app.js closes the dialog): Enter in a field presses the
+form's first submit button, which must be the action.
 dialog.head:
   title    a question for confirms ("Revoke laptop?"), else what it does
   sub      one line under the title (optional)
@@ -143,9 +145,9 @@ Example:
     {{template "dialog.foot" (dict "label" "Remove passkey" "danger" true)}}
   </form></dialog>
 */}}
-{{define "dialog.head"}}<div class="pb-dialog__head">{{with .status}}<span class="pb-dialog__icon" data-status="{{.}}"><span class="pb-icon pb-icon--status-{{.}}" aria-hidden="true"></span></span>{{end}}<div><h3 class="pb-dialog__title"{{with .id}} id="{{.}}"{{end}}>{{.title}}</h3>{{with .sub}}<p class="pb-dialog__sub">{{.}}</p>{{end}}</div><button class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" aria-label="Close" formmethod="dialog" value="cancel" formnovalidate>{{template "pb.icon" "close"}}</button></div>{{end}}
+{{define "dialog.head"}}<div class="pb-dialog__head">{{with .status}}<span class="pb-dialog__icon" data-status="{{.}}"><span class="pb-icon pb-icon--status-{{.}}" aria-hidden="true"></span></span>{{end}}<div><h3 class="pb-dialog__title"{{with .id}} id="{{.}}"{{end}}>{{.title}}</h3>{{with .sub}}<p class="pb-dialog__sub">{{.}}</p>{{end}}</div><button class="pb-btn pb-btn--ghost pb-btn--icon pb-btn--sm" type="button" aria-label="Close" data-dialog-close>{{template "pb.icon" "close"}}</button></div>{{end}}
 
-{{define "dialog.foot"}}<div class="pb-dialog__foot">{{if .status}}{{template "pb.footstatus" (dict)}}{{end}}<button class="pb-btn pb-btn--ghost" formmethod="dialog" value="cancel" formnovalidate{{if not .disabled}} autofocus{{end}}>{{or .cancel "Cancel"}}</button><button class="pb-btn {{if .danger}}pb-btn--danger{{else}}pb-btn--primary{{end}}" type="submit"{{if .disabled}} disabled{{end}}>{{.label}}</button></div>{{end}}
+{{define "dialog.foot"}}<div class="pb-dialog__foot">{{if .status}}{{template "pb.footstatus" (dict)}}{{end}}<button class="pb-btn pb-btn--ghost" type="button" data-dialog-close{{if not .disabled}} autofocus{{end}}>{{or .cancel "Cancel"}}</button><button class="pb-btn {{if .danger}}pb-btn--danger{{else}}pb-btn--primary{{end}}" type="submit"{{if .disabled}} disabled{{end}}>{{.label}}</button></div>{{end}}
 
 {{/*
 confirm: a submit button that asks first (app.js opens a confirm dialog
@@ -236,4 +238,4 @@ Example:
      "body" "Ask the person who shared it for a new one."
      "actions" (list (dict "label" "Go to hydra" "href" "/" "primary" true)))}}
 */}}
-{{define "page.result"}}<div class="pb-result app-result-page"{{with .status}} data-status="{{.}}"{{end}}>{{with .code}}<span class="pb-result__code">{{.}}</span>{{end}}<h1 class="pb-result__title">{{.title}}</h1>{{with .body}}<p class="pb-result__body">{{.}}</p>{{end}}{{with .actions}}<div class="pb-result__actions">{{range .}}{{template "page.action" .}}{{end}}</div>{{end}}</div>{{end}}
+{{define "page.result"}}<div class="pb-result app-result-page"{{with .status}} data-status="{{.}}"{{end}}>{{with .code}}<span class="pb-result__code">{{.}}</span>{{end}}<h1 class="pb-result__title">{{.title}}</h1>{{with .body}}<p class="pb-result__body">{{.}}</p>{{end}}{{with .actions}}<div class="pb-result__actions app-result-actions">{{range .}}{{template "page.action" .}}{{end}}</div>{{end}}</div>{{end}}

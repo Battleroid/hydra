@@ -350,7 +350,7 @@ func (s *Server) libraryDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveRaw(w http.ResponseWriter, r *http.Request) {
 	rel := cleanRel(r.PathValue("path"))
 	if rel == "" {
-		s.fail(w, r, http.StatusNotFound, "Not found.")
+		s.fail(w, r, http.StatusNotFound, notFoundMsg)
 		return
 	}
 	f, e, err := s.d.Library.Open(rel)

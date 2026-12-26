@@ -224,7 +224,6 @@ if (page) {
   }
 
   moveForm.addEventListener("submit", async (e) => {
-    if (e.submitter?.formMethod === "dialog") return; // Cancel and the close button end the dialog, nothing more
     e.preventDefault();
     const body = new URLSearchParams({
       from: moveForm.querySelector("[data-move-from]").value,

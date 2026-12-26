@@ -75,6 +75,48 @@ func newJobRow(j core.Job, showHidden bool) jobRow {
 // Percent is the progress bar's value, kept inside 0-100.
 func (r jobRow) Percent() float64 { return min(max(r.Progress.Percent, 0), 100) }
 
+// StatusIcon is the badge's icon where the tone's own would say too little: a
+// queued job is not an unknown one. "" keeps the tone's icon.
+func (r jobRow) StatusIcon() string {
+	switch r.Status {
+	case core.StatusQueued:
+		return "clock"
+	case core.StatusResolving:
+		return "search"
+	case core.StatusDownloading:
+		return "download"
+	case core.StatusCanceled:
+		return "close"
+	}
+	return ""
+}
+
+// ProgressMeta is the line under the progress bar: only the parts that are
+// known, joined by " · ". full adds the bytes and the segments (the job page).
+// js/events.js progressMeta writes the same line for live updates.
+func (r jobRow) ProgressMeta(full bool) string {
+	p := r.Progress
+	var parts []string
+	add := func(ok bool, s string) {
+		if ok {
+			parts = append(parts, s)
+		}
+	}
+	add(p.Percent > 0 || p.BytesTotal > 0, fmt.Sprintf("%.0f%%", r.Percent()))
+	if full {
+		add(p.BytesTotal > 0, HumanBytes(p.BytesDone)+" of "+HumanBytes(p.BytesTotal))
+		add(p.BytesTotal <= 0 && p.BytesDone > 0, HumanBytes(p.BytesDone))
+		add(p.SegsTotal > 0, fmt.Sprintf("%d/%d segments", p.SegsDone, p.SegsTotal))
+	}
+	if r.Active {
+		add(p.SpeedBps >= 1, HumanRate(p.SpeedBps))
+		add(p.ETASeconds > 0, HumanDuration(p.ETASeconds)+" left")
+		add(p.ETASeconds <= 0 && p.Stage != "", p.Stage)
+		add(len(parts) == 0, "starting")
+	}
+	return strings.Join(parts, " · ")
+}
+
 // StatusWord is what the badge says.
 func (r jobRow) StatusWord() string { return string(r.Status) }
 

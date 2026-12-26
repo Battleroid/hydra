@@ -33,6 +33,7 @@ func main() {
 	public := flag.String("public-url", "", "external URL (default http://localhost<addr>)")
 	maxAge := flag.Duration("stream-max-age", 0, "end each event stream after this long (default 5m): to watch the browser reconnect")
 	quiet := flag.Bool("static", false, "do not simulate progress: leave the seeded jobs as they are")
+	empty := flag.Bool("empty", false, "start with an empty queue, library and proxy pool, to see the empty states")
 	flag.Parse()
 
 	d, jobs, lib := webtest.Deps()
@@ -42,6 +43,9 @@ func main() {
 		d.Rules = eng // the real router, on the example rule file
 	}
 	d.Proxies = webtest.NewProxies(300)
+	if *empty {
+		d.Proxies = &webtest.Proxies{}
+	}
 	d.AdminPassword = *password
 	d.PublicURL = *public
 	if d.PublicURL == "" {
@@ -52,7 +56,10 @@ func main() {
 		d.PublicURL = "http://" + host
 	}
 	d.Userscript = []byte("// ==UserScript==\n// @name hydra\n// @match *://*/*\n// ==/UserScript==\nconst SERVER = \"{{SERVER_URL}}\";\n")
-	clip := seed(jobs, lib)
+	var clip []byte
+	if !*empty {
+		clip = seed(jobs, lib)
+	}
 
 	srv, err := web.NewServerWithLimits(d, web.StreamLimits{MaxAge: *maxAge})
 	if err != nil {
@@ -62,7 +69,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if !*quiet {
+	if !*quiet && !*empty {
 		go fileFinished(ctx, jobs, lib, clip)
 		go simulate(ctx, jobs)
 		go animatePieces(ctx, jobs)

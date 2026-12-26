@@ -30,7 +30,7 @@ define "head"; they never pick a frame.
 </body>
 </html>{{end}}
 
-{{define "layout.logo"}}<svg class="pb-logo app-logo" viewBox="0 0 48 48" aria-hidden="true"><rect class="pb-logo__bg app-logo__bg" width="48" height="48"/><path class="app-logo__ring" d="M13 33V15l11 9 11-9v18"/><circle class="app-logo__dot" cx="24" cy="12" r="3.5"/></svg>{{end}}
+{{define "layout.logo"}}<svg class="pb-logo app-logo" viewBox="0 0 48 48" aria-hidden="true"><rect class="pb-logo__bg app-logo__bg" width="48" height="48"/><path class="app-logo__ring" d="M16 12v24M16 27c0-4 3-7 7-7h2c4 0 7 3 7 7v9"/><circle class="app-logo__dot" cx="32" cy="13" r="3.5"/></svg>{{end}}
 
 {{/* layout.auth: a centred card, no chrome. */}}
 {{define "layout.auth"}}<main class="pb-auth" id="main">
@@ -46,9 +46,9 @@ menu; the sidebar holds nav[aria-label=Main].
 <a class="pb-skip" href="#main">Skip to content</a>
 <header class="pb-shell__head">
   <button type="button" class="pb-btn pb-btn--ghost pb-btn--icon pb-shell__navbtn" data-nav-toggle aria-label="Menu" aria-expanded="false" aria-controls="app-nav">{{template "pb.icon" "menu"}}</button>
-  <a class="pb-brand" href="/"><span class="pb-brand__mark" aria-hidden="true">{{mark .Site.Name}}</span>{{.Site.Name}}</a>
+  <a class="pb-brand" href="/" aria-label="{{.Site.Name}}"><span class="pb-brand__mark" aria-hidden="true">{{mark .Site.Name}}</span><span class="app-brand__name">{{.Site.Name}}</span></a>
   <div class="pb-shell__tools">
-    <span class="pb-status app-live" data-live data-status="unknown" hidden title="Live updates"><span class="pb-icon" aria-hidden="true"></span><span data-live-label>connecting</span></span>
+    <span class="pb-status app-live" data-live data-status="unknown" hidden title="Live updates"><span class="pb-icon" aria-hidden="true"></span><span class="app-live__label" data-live-label>connecting</span></span>
     {{template "pb.theme" "app-theme"}}
     {{if .SignOut}}<button type="button" class="pb-btn pb-btn--ghost app-account" popovertarget="account-menu" aria-label="Account"><span class="pb-avatar pb-avatar--sm" data-c="1" aria-hidden="true">ad</span><span class="app-account__name">admin</span>{{template "pb.icon" "chevron-down"}}</button>
     <div class="pb-menu app-account__menu" id="account-menu" popover data-align="end" aria-label="Account">

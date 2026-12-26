@@ -27,6 +27,24 @@ if (form && text && code) {
     }
   });
   form.addEventListener("submit", () => { submitting = true; });
+
+  // Say when the editor differs from the file.
+  const state = form.querySelector("[data-rules-state]");
+  const hint = state.textContent;
+  text.addEventListener("input", () => {
+    const clean = text.value === saved;
+    state.toggleAttribute("data-dirty", !clean);
+    const say = clean ? hint : "Unsaved changes. Ctrl+S or \u2318S saves.";
+    if (state.textContent !== say) state.textContent = say;
+  });
+
+  // The guide stays closed once it has been closed.
+  const guide = document.querySelector("[data-rules-guide]");
+  const GUIDE = "hydra.rules.guide";
+  try { if (localStorage.getItem(GUIDE) === "closed") guide.open = false; } catch { /* no storage */ }
+  guide.addEventListener("toggle", () => {
+    try { localStorage.setItem(GUIDE, guide.open ? "open" : "closed"); } catch { /* no storage */ }
+  });
   addEventListener("beforeunload", (e) => {
     if (!submitting && text.value !== saved) e.preventDefault();
   });

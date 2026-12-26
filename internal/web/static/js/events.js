@@ -95,24 +95,38 @@ export function fmtDuration(sec) {
   return h > 0 ? `${h}:${pad(m)}:${pad(ss)}` : `${m}:${pad(ss)}`;
 }
 
+// progressMeta is the line under a running job's bar: only the parts that are
+// known. full adds the bytes and the segments. The server renders the same
+// line first (ProgressMeta in pages_queue.go).
+export function progressMeta(p, full = false) {
+  const pct = percent(p);
+  const parts = [];
+  if (pct > 0 || p.bytesTotal > 0) parts.push(`${Math.round(pct)}%`);
+  if (full) {
+    if (p.bytesTotal > 0) parts.push(`${fmtBytes(p.bytesDone)} of ${fmtBytes(p.bytesTotal)}`);
+    else if (p.bytesDone > 0) parts.push(fmtBytes(p.bytesDone));
+    if (p.segsTotal > 0) parts.push(`${p.segsDone ?? 0}/${p.segsTotal} segments`);
+  }
+  if (p.speedBps >= 1) parts.push(fmtRate(p.speedBps));
+  if (p.etaSeconds > 0) parts.push(`${fmtDuration(p.etaSeconds)} left`);
+  else if (p.stage) parts.push(p.stage);
+  return parts.join(" · ") || "starting";
+}
+
+const percent = (p) => Math.max(0, Math.min(100, Number(p.percent) || 0));
+
 // paintProgress updates the [data-prog] blocks under root from a core.Progress.
 export function paintProgress(root, p) {
-  const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  const pct = Math.round(percent(p));
   root.querySelectorAll("[data-prog]").forEach((box) => {
     const bar = box.querySelector("[data-prog-bar]");
-    if (bar) {
+    // A bar with no value yet is indeterminate; it stays so until there is something to show.
+    if (bar && (pct > 0 || bar.hasAttribute("value"))) {
       bar.max = 100;
-      bar.value = Math.round(pct);
-      bar.textContent = `${Math.round(pct)}%`;
+      bar.value = pct;
+      bar.textContent = `${pct}%`;
     }
-    const set = (sel, text) => {
-      const el = box.querySelector(sel);
-      if (el) el.textContent = text;
-    };
-    set("[data-prog-pct]", `${Math.round(pct)}%`);
-    set("[data-prog-speed]", fmtRate(p.speedBps));
-    set("[data-prog-eta]", p.etaSeconds > 0 ? `${fmtDuration(p.etaSeconds)} left` : (p.stage ?? ""));
-    set("[data-prog-bytes]", p.bytesTotal > 0 ? `${fmtBytes(p.bytesDone)} of ${fmtBytes(p.bytesTotal)}` : fmtBytes(p.bytesDone));
-    set("[data-prog-segs]", p.segsTotal > 0 ? `${p.segsDone}/${p.segsTotal} segments` : "");
+    const meta = box.querySelector("[data-prog-meta]");
+    if (meta) meta.textContent = progressMeta(p, meta.dataset.progMeta === "full");
   });
 }
