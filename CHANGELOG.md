@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.2](https://github.com/Battleroid/hydra/compare/v0.3.1...v0.3.2) (2026-12-26)
+
+
+### Dependencies
+
+* **deps:** bump alpine from 3.24.4 to 3.25.0 in the docker-minor-patch group ([#5](https://github.com/Battleroid/hydra/issues/5)) ([d5c1515](https://github.com/Battleroid/hydra/commit/d5c1515dd5806b25a77930f11a1a37ed204fae07))
+* **deps:** bump chromedp/headless-shell from 159.0.8154.13 to 159.0.8154.34 in /deploy ([#4](https://github.com/Battleroid/hydra/issues/4)) ([1836d3a](https://github.com/Battleroid/hydra/commit/1836d3a8ea43a7b09a8dd643454342854689fea5))
+* **deps:** bump chromedp/headless-shell from 159.0.8154.34 to 160.0.8195.19 in /deploy ([#12](https://github.com/Battleroid/hydra/issues/12)) ([0e199bf](https://github.com/Battleroid/hydra/commit/0e199bf4ce08f1119e77a9de60c0d7cc3815f471))
+* **deps:** bump golang from 1.27.4-alpine3.24 to 1.27.5-alpine3.24 in /docker in the docker-minor-patch group ([#8](https://github.com/Battleroid/hydra/issues/8)) ([311e7b0](https://github.com/Battleroid/hydra/commit/311e7b0df6f4adf223ab5d740ccadacf69ee7e71))
+* **deps:** bump the docker-minor-patch group across 1 directory with 2 updates ([#13](https://github.com/Battleroid/hydra/issues/13)) ([7a4fdc4](https://github.com/Battleroid/hydra/commit/7a4fdc44f133ee26ef9d6d7ea073bfab6aa8f93c))
+* **deps:** bump the go-minor-patch group across 1 directory with 4 updates ([#6](https://github.com/Battleroid/hydra/issues/6)) ([43d368f](https://github.com/Battleroid/hydra/commit/43d368ff3047771f71106d06293869fe1ca37ecf))
+
 ## [0.3.1](https://github.com/Battleroid/hydra/compare/v0.3.0...v0.3.1) (2026-11-28)
 
 
