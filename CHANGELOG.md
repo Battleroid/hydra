@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/Battleroid/hydra/compare/v0.3.2...v0.3.3) (2026-12-26)
+
+
+### Bug fixes
+
+* **web:** update Patchbay and fix dialog, queue and phone problems ([#14](https://github.com/Battleroid/hydra/issues/14)) ([2a1c3aa](https://github.com/Battleroid/hydra/commit/2a1c3aad3c1f7e66dd102776b9005df33c9f85c5))
+
 ## [0.3.2](https://github.com/Battleroid/hydra/compare/v0.3.1...v0.3.2) (2026-12-26)
 
 
