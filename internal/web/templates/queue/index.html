@@ -61,8 +61,8 @@ with it); "queue.stats" is the tiles and the storage bar.
       <input type="hidden" name="_csrf" value="{{.CSRF}}">
       {{template "dialog.head" (dict "title" "Add downloads" "sub" "Paste page URLs, one per line. Hydra finds the video." "id" "add-dialog-title")}}
       <div class="pb-dialog__body app-stack">
-        <label class="pb-field"><span class="pb-field__label">page urls</span>
-          <span class="pb-input"><textarea name="urls" rows="5" required autofocus placeholder="https://example.com/watch/42" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no"></textarea></span></label>
+        <div class="pb-field"><label class="pb-field__label" for="add-urls">page urls</label>
+          <span class="pb-input"><textarea name="urls" id="add-urls" rows="5" required autofocus placeholder="https://example.com/watch/42" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no"></textarea></span></div>
         {{template "pb.field" (dict "label" "max height" "name" "maxHeight" "type" "number" "inputmode" "numeric" "placeholder" "best available" "help" "Optional. 720 picks the best stream of at most 720p." "affix" "px")}}
       </div>
       {{template "dialog.foot" (dict "label" "Add to queue")}}

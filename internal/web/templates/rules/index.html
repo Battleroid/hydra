@@ -31,7 +31,7 @@ tests). The pool key is documented in RuleKeys (see the POOL KEY comment).
     hx-post="/rules/preview" hx-trigger="load, input changed delay:400ms" hx-target="#rules-preview" hx-swap="innerHTML" hx-sync="this:replace">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <div class="app-stack">
-      <div class="pb-code app-code" data-rules-code{{if $d.ErrLine}} data-err-line="{{$d.ErrLine}}"{{end}}>
+      <div class="pb-code app-code" data-lang="yaml" data-rules-code{{if $d.ErrLine}} data-err-line="{{$d.ErrLine}}"{{end}}>
         <div class="pb-code__bar"><span>rules.yaml</span><span class="pb-code__lang">yaml</span>
           <label class="pb-choice app-wrap-toggle"><span>Wrap lines</span><input type="checkbox" role="switch" class="pb-switch" data-rules-wrap></label>
           <button type="button" class="pb-btn pb-btn--ghost pb-btn--sm" data-copy-target="#rules-text">{{template "pb.icon" "copy"}}Copy</button></div>

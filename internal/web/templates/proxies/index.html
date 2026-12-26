@@ -105,9 +105,9 @@ native <details>. Below the phone breakpoint a row becomes a stacked card
         <p class="pb-fieldset__desc">One per line: <span class="pb-code-inline">203.0.113.50:8080</span>, <span class="pb-code-inline">host:3128</span> or <span class="pb-code-inline">socks5://user:pass@host:1080</span> (http, https, socks5, socks5h). Lines without a scheme are detected on the first check; blank lines and # comments are skipped.</p>
         <form class="app-stack" method="post" action="/proxies/add">
           <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$d.TableBack}}">
-          <label class="pb-field"><span class="pb-field__label">proxies</span>
-            <span class="pb-input"><textarea name="text" rows="8" placeholder="203.0.113.50:8080&#10;socks5://user:pass@198.51.100.20:1080" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no" data-proxies-paste></textarea></span>
-            <span class="pb-field__help" data-proxies-paste-count>Saved under the manual source, kept across restarts.</span></label>
+          <div class="pb-field"><label class="pb-field__label" for="add-proxies">proxies</label>
+            <span class="pb-input"><textarea name="text" id="add-proxies" aria-describedby="add-proxies-help" rows="8" placeholder="203.0.113.50:8080&#10;socks5://user:pass@198.51.100.20:1080" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" translate="no" data-proxies-paste></textarea></span>
+            <span class="pb-field__help" id="add-proxies-help" data-proxies-paste-count>Saved under the manual source, kept across restarts.</span></div>
           <div class="pb-fieldset__foot"><button type="submit" class="pb-btn pb-btn--primary">{{template "pb.icon" "plus"}}Add to pool</button></div>
         </form>
       </section>

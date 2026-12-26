@@ -70,6 +70,8 @@ kit's own motion already honours it.
 .app-menu form { margin: 0; }
 .app-menu form > button { width: 100%; }
 
+.app-narrow { max-width: 14rem; }
+
 /* ---- queue ---- */
 .app-stats { display: grid; gap: var(--space-6); }
 .app-storage { padding: 0 var(--space-1); }
@@ -127,8 +129,10 @@ kit's own motion already honours it.
   .app-lib__inner { grid-template-columns: minmax(0, 1fr); }
   .app-lib__inner > :not(.app-lib__files) { display: none; }
 }
+/* The doubled class outranks the kit, which stacks both panes at this width: here only the files stay. */
 @media (max-width: 40rem) {
-  .app-lib { grid-template-columns: minmax(0, 1fr); height: 70vh; }
+  .app-lib.app-lib, .app-lib__inner.app-lib__inner { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .app-lib { height: 70vh; }
   .app-lib > :not(.app-lib__main) { display: none; }
 }
 .app-lib__inner[data-preview="off"] { grid-template-columns: minmax(0, 1fr); }
@@ -171,7 +175,6 @@ kit's own motion already honours it.
 .app-setting__num { width: 10.5rem; }
 .app-setting__src { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .app-setting__reset { justify-self: start; }
-.app-setting__err { color: var(--down); }
 @media (max-width: 36rem) {
   .app-setting { grid-template-columns: minmax(0, 1fr); }
   .app-setting__ctl { grid-column: 1; grid-row: auto; justify-self: start; }

@@ -44,10 +44,10 @@ function tokenText(t) {
   return `${t.not ? "-" : ""}${t.key}${t.op}${quote(t.value)}`;
 }
 
-// The kit fires "change" on the box itself and it does not bubble, so listen in
-// the capture phase from the document: that keeps working when htmx replaces the
-// page (Back, with no history cache) and the kit binds a new box.
-document.addEventListener("change", (e) => {
+// The kit fires pb:change on the box and it bubbles, so listen on the document:
+// that keeps working when htmx replaces the page (Back, with no history cache)
+// and the kit binds a new box.
+document.addEventListener("pb:change", (e) => {
   if (!(e.target instanceof Element) || !e.target.matches("[data-qf]") || !Array.isArray(e.detail)) return;
   const hidden = $("[data-qf-value]", form());
   // Tokens the box flags (a kind that is not one, say) go to the server too: it
@@ -56,7 +56,7 @@ document.addEventListener("change", (e) => {
   if (hidden.value === q) return;
   hidden.value = q;
   form().requestSubmit();
-}, true);
+});
 on("change", "[data-hidden-toggle]", () => form().requestSubmit());
 
 // ---- selection and bulk actions ----

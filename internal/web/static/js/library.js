@@ -58,7 +58,7 @@ if (page) {
   // Closing it with its own button keeps it closed until the selection is cleared.
   const inner = page.querySelector(".app-lib__inner");
   let dismissed = false;
-  preview.addEventListener("close", () => {
+  preview.addEventListener("pb:close", () => {
     dismissed = true;
     inner.dataset.preview = "off";
   });
@@ -166,8 +166,8 @@ if (page) {
     radios.forEach((r) => r.addEventListener("change", () => {
       try { localStorage.setItem(VIEW, r.value); } catch { /* no storage */ }
     }));
-    f.addEventListener("select", (e) => onSelect(e.detail ?? []));
-    f.addEventListener("open", (e) => openRow(e.detail));
+    f.addEventListener("pb:select", (e) => onSelect(e.detail ?? []));
+    f.addEventListener("pb:open", (e) => openRow(e.detail));
     // A right-click picks the row under the pointer, as in a file manager.
     f.addEventListener("contextmenu", (e) => {
       const row = e.target.closest(".pb-files__row");
@@ -344,8 +344,8 @@ if (page) {
     if (seq === revealSeq && li.hasAttribute("aria-expanded")) li.setAttribute("aria-expanded", "true");
   }
 
-  tree.addEventListener("expand", (e) => loadBranch(e.detail));
-  tree.addEventListener("select", (e) => {
+  tree.addEventListener("pb:expand", (e) => loadBranch(e.detail));
+  tree.addEventListener("pb:select", (e) => {
     const p = e.detail.dataset.path ?? "";
     if (p !== here()) open(p);
   });
