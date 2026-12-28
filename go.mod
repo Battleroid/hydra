@@ -16,8 +16,8 @@ require (
 )
 
 require (
-	github.com/chromedp/cdproto v0.161.7
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.7
+	github.com/chromedp/chromedp v0.25.0
 	golang.org/x/net v0.65.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
